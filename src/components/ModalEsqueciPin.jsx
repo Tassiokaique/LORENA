@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { CLINIC_WHATSAPP_DEFAULT } from '../lib/constants';
 import { KeyRound, Phone, X, MessageCircle, ArrowRight, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react';
 import Logo3D from './Logo3D';
 
@@ -8,10 +9,27 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
   const [loading, setLoading] = useState(false);
   const [solicitado, setSolicitado] = useState(false);
   const [nomePaciente, setNomePaciente] = useState('');
-  const [whatsappClinica, setWhatsappClinica] = useState('74981084027');
+  const [whatsappClinica, setWhatsappClinica] = useState(CLINIC_WHATSAPP_DEFAULT);
   const [erro, setErro] = useState('');
 
+  useEffect(() => {
+    if (isOpen) {
+      setIdentificador(identificadorInicial || '');
+      setErro('');
+      setSolicitado(false);
+      setNomePaciente('');
+    }
+  }, [isOpen, identificadorInicial]);
+
   if (!isOpen) return null;
+
+  function handleClose() {
+    setErro('');
+    setSolicitado(false);
+    if (typeof onClose === 'function') {
+      onClose();
+    }
+  }
 
   async function handleSolicitar(e) {
     if (e) e.preventDefault();
@@ -25,7 +43,7 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
 
     setLoading(true);
     try {
-      let clinicaWhats = '74981084027';
+      let clinicaWhats = CLINIC_WHATSAPP_DEFAULT;
       let nomeEncontrado = '';
 
       if (isSupabaseConfigured && navigator.onLine) {
@@ -53,7 +71,7 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
 
   function abrirWhatsAppClinica() {
     const idLimpo = identificador.replace(/\D/g, '');
-    const numWhats = whatsappClinica.replace(/\D/g, '') || '74981084027';
+    const numWhats = whatsappClinica.replace(/\D/g, '') || CLINIC_WHATSAPP_DEFAULT;
     const numCompleto = numWhats.length <= 11 ? `55${numWhats}` : numWhats;
     const saudacao = nomePaciente ? `Olá Dra. Lorena! Sou ${nomePaciente.split(' ')[0]}.` : 'Olá Dra. Lorena!';
     
@@ -73,7 +91,7 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(216,196,178,0.2),transparent_70%)] pointer-events-none" />
           
           <button
-            onClick={onClose}
+            onClick={handleClose}
             className="absolute top-4 right-4 p-1 rounded-full text-[#D8C4B2] hover:text-white hover:bg-white/10 transition-colors"
             title="Fechar"
           >
@@ -150,7 +168,7 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
 
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className="w-full text-center text-xs font-semibold text-stone-500 hover:text-stone-800 transition-colors pt-1"
               >
                 Lembrei meu PIN / Voltar ao Login
@@ -182,10 +200,7 @@ export default function ModalEsqueciPin({ isOpen, onClose, identificadorInicial 
 
               <button
                 type="button"
-                onClick={() => {
-                  setSolicitado(false);
-                  onClose();
-                }}
+                onClick={handleClose}
                 className="w-full text-center text-xs font-semibold text-stone-500 hover:text-stone-800 transition-colors pt-1"
               >
                 Concluir e Voltar ao Login

@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { secureStorage } from '../lib/secureStorage';
+import { STORAGE_KEYS } from '../lib/constants';
 import { 
   withExponentialBackoff, 
   getLocalCache, 
@@ -8,8 +9,17 @@ import {
   enqueuePendingTransaction, 
   syncPendingQueue 
 } from '../lib/resilience';
-import { excluirTransacaoComFallback } from '../lib/financeiroService';
-import { getLocalDateISO, parseCurrencyInput } from '../lib/formatters';
+import {
+  excluirTransacaoComFallback,
+  calcularResumoFinanceiro,
+  filtrarTransacoes,
+  resolverNomePacienteTransacao,
+  deslocarMesISO,
+  formatarMesAnoLabel,
+  gerarCsvFinanceiro,
+} from '../lib/financeiroService';
+import { getLocalDateISO, parseCurrencyInput, formatCurrencyBRL, formatDateBR } from '../lib/formatters';
+import { notifyWarning, notifySuccess, notifyInfo, confirmAction } from '../lib/feedback';
 import { 
   ArrowUpCircle, 
   ArrowDownCircle, 
@@ -18,7 +28,13 @@ import {
   PlusCircle, 
   RefreshCw,
   CloudOff,
-  User
+  User,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  Download,
+  Calendar,
+  Filter
 } from 'lucide-react';
 
 export default function Financeiro() {
@@ -27,6 +43,13 @@ export default function Financeiro() {
   const [loading, setLoading] = useState(true);
   const [modoOffline, setModoOffline] = useState(!navigator.onLine);
   const [sincronizando, setSincronizando] = useState(false);
+
+  // Filtros de visualização e relatório
+  const mesAtualISO = getLocalDateISO().slice(0, 7);
+  const [mesFiltro, setMesFiltro] = useState(() => getLocalDateISO().slice(0, 7));
+  const [tipoFiltro, setTipoFiltro] = useState('todos');
+  const [categoriaFiltro, setCategoriaFiltro] = useState('Todas');
+  const [buscaFiltro, setBuscaFiltro] = useState('');
 
   // Form state
   const [descricao, setDescricao] = useState('');
@@ -39,7 +62,7 @@ export default function Financeiro() {
 
   const carregarPacientes = useCallback(async () => {
     try {
-      const dataPacientes = secureStorage.getItem('odontomanager_pacientes_cache_v1');
+      const dataPacientes = secureStorage.getItem(STORAGE_KEYS.PACIENTES_CACHE);
       if (dataPacientes && Array.isArray(dataPacientes)) setPacientes(dataPacientes);
 
       if (isSupabaseConfigured && navigator.onLine) {
@@ -141,7 +164,7 @@ export default function Financeiro() {
 
     const valorNumerico = parseCurrencyInput(valor);
     if (!Number.isFinite(valorNumerico) || valorNumerico <= 0) {
-      alert('Por favor, informe um valor válido maior que zero.');
+      notifyWarning('Por favor, informe um valor válido maior que zero.');
       return;
     }
 
@@ -176,8 +199,12 @@ export default function Financeiro() {
       setLocalCache(novaLista);
       enqueuePendingTransaction(transacaoLocal);
 
+      if (mesFiltro !== 'todos' && data && !data.startsWith(mesFiltro)) {
+        setMesFiltro(data.slice(0, 7));
+      }
       limparFormulario();
       setSalvando(false);
+      notifyInfo('Sem conexão: lançamento salvo localmente para sincronização.');
       return;
     }
 
@@ -194,7 +221,11 @@ export default function Financeiro() {
         setTransacoes(novaLista);
         setLocalCache(novaLista);
       }
+      if (mesFiltro !== 'todos' && data && !data.startsWith(mesFiltro)) {
+        setMesFiltro(data.slice(0, 7));
+      }
       limparFormulario();
+      notifySuccess('Lançamento adicionado com sucesso!');
     } catch (err) {
       console.warn('Erro ao salvar online, salvando na fila local:', err);
       const transacaoLocal = {
@@ -208,7 +239,11 @@ export default function Financeiro() {
       setLocalCache(novaLista);
       enqueuePendingTransaction(transacaoLocal);
       setModoOffline(true);
+      if (mesFiltro !== 'todos' && data && !data.startsWith(mesFiltro)) {
+        setMesFiltro(data.slice(0, 7));
+      }
       limparFormulario();
+      notifyInfo('Sem conexão: lançamento salvo localmente para sincronização.');
     } finally {
       setSalvando(false);
     }
@@ -217,13 +252,19 @@ export default function Financeiro() {
   function limparFormulario() {
     setDescricao('');
     setValor('');
-    setCategoria('Procedimento');
+    setCategoria(tipo === 'entrada' ? 'Procedimento' : 'Material');
     setPacienteId('');
     setData(getLocalDateISO());
   }
 
   async function handleExcluir(id) {
-    if (!confirm('Deseja realmente excluir este lançamento?')) return;
+    const ok = await confirmAction({
+      title: 'Excluir Lançamento',
+      message: 'Deseja realmente excluir este lançamento?',
+      confirmLabel: 'Excluir',
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     const res = await excluirTransacaoComFallback({
       id,
@@ -231,30 +272,64 @@ export default function Financeiro() {
       supabaseClient: modoOffline ? null : supabase,
     });
     setTransacoes(res.transacoes);
+    notifySuccess('Lançamento excluído.');
   }
 
-  const totalEntradas = transacoes
-    .filter((t) => t.tipo === 'entrada')
-    .reduce((acc, cur) => acc + Number(cur.valor || 0), 0);
+  const categoriasDisponiveis = useMemo(() => {
+    const base = [
+      'Procedimento',
+      'Consulta',
+      'Manutenção',
+      'Material',
+      'Laboratório',
+      'Aluguel/Contas',
+      'Equipamentos',
+      'Outros',
+    ];
+    const extras = transacoes.map((t) => t?.categoria).filter(Boolean);
+    return Array.from(new Set([...base, ...extras]));
+  }, [transacoes]);
 
-  const totalSaidas = transacoes
-    .filter((t) => t.tipo === 'saida')
-    .reduce((acc, cur) => acc + Number(cur.valor || 0), 0);
+  const transacoesFiltradas = useMemo(
+    () =>
+      filtrarTransacoes(transacoes, {
+        mes: mesFiltro,
+        tipo: tipoFiltro,
+        categoria: categoriaFiltro,
+        busca: buscaFiltro,
+        pacientes,
+      }),
+    [transacoes, mesFiltro, tipoFiltro, categoriaFiltro, buscaFiltro, pacientes]
+  );
 
-  const saldo = totalEntradas - totalSaidas;
+  const resumo = useMemo(
+    () => calcularResumoFinanceiro(transacoesFiltradas),
+    [transacoesFiltradas]
+  );
 
-  function formatarMoeda(val) {
-    return Number(val || 0).toLocaleString('pt-BR', {
-      style: 'currency',
-      currency: 'BRL',
-    });
+  const temFiltrosListaAtivos =
+    tipoFiltro !== 'todos' || categoriaFiltro !== 'Todas' || buscaFiltro.trim() !== '';
+
+  function handleExportarCsv() {
+    if (transacoesFiltradas.length === 0) {
+      notifyWarning('Não há lançamentos no filtro atual para exportar.');
+      return;
+    }
+
+    const csv = gerarCsvFinanceiro(transacoesFiltradas, pacientes);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `financeiro-${mesFiltro || 'todos'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    notifySuccess('Relatório CSV exportado com sucesso!');
   }
 
-  function formatarData(dataStr) {
-    if (!dataStr) return '';
-    const [ano, mes, dia] = dataStr.split('-');
-    return `${dia}/${mes}/${ano}`;
-  }
+  const periodoSubtitulo = `${formatarMesAnoLabel(mesFiltro)} • ${transacoesFiltradas.length} lançamento(s)`;
 
   return (
     <div className="space-y-6">
@@ -288,12 +363,76 @@ export default function Financeiro() {
         </div>
       )}
 
+      {/* Barra de Controle de Período e Exportação */}
+      <div className="bg-white rounded-xl border border-[#EADBCE] p-3.5 sm:p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Calendar className="h-4 w-4 text-[#5A3E2D]" aria-hidden="true" />
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                setMesFiltro((prev) => deslocarMesISO(prev === 'todos' ? mesAtualISO : prev, -1))
+              }
+              className="p-1.5 rounded-lg text-[#5A3E2D] hover:bg-[#F3E8DE] transition-colors"
+              title="Mês anterior"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="min-w-[140px] text-center text-sm font-bold text-[#3D281C]">
+              {formatarMesAnoLabel(mesFiltro)}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setMesFiltro((prev) => deslocarMesISO(prev === 'todos' ? mesAtualISO : prev, 1))
+              }
+              className="p-1.5 rounded-lg text-[#5A3E2D] hover:bg-[#F3E8DE] transition-colors"
+              title="Próximo mês"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+
+          {mesFiltro !== mesAtualISO && (
+            <button
+              type="button"
+              onClick={() => setMesFiltro(mesAtualISO)}
+              className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#FAF5F0] border border-[#D8C4B2] text-[#5A3E2D] hover:bg-[#F3E8DE] transition-colors"
+            >
+              Mês atual
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setMesFiltro((prev) => (prev === 'todos' ? mesAtualISO : 'todos'))}
+            className={`px-3 py-1 text-xs font-semibold rounded-lg border transition-colors ${
+              mesFiltro === 'todos'
+                ? 'bg-[#5A3E2D] text-white border-[#5A3E2D]'
+                : 'bg-white text-[#5A3E2D] border-[#EADBCE] hover:bg-[#FAF5F0]'
+            }`}
+          >
+            Todos os períodos
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportarCsv}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl bg-[#FAF5F0] hover:bg-[#F3E8DE] text-[#5A3E2D] border border-[#D8C4B2] transition-colors shadow-2xs"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Exportar CSV
+        </button>
+      </div>
+
       {/* Cards de Resumo */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total de Entradas</span>
-            <p className="text-2xl font-bold text-emerald-600 mt-1">{formatarMoeda(totalEntradas)}</p>
+            <p className="text-2xl font-bold text-emerald-600 mt-1">{formatCurrencyBRL(resumo.entradas)}</p>
+            <span className="text-[11px] text-slate-400 mt-0.5 block">{periodoSubtitulo}</span>
           </div>
           <div className="p-3 bg-emerald-50 rounded-lg text-emerald-600">
             <ArrowUpCircle className="h-7 w-7" />
@@ -303,7 +442,8 @@ export default function Financeiro() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total de Saídas</span>
-            <p className="text-2xl font-bold text-rose-600 mt-1">{formatarMoeda(totalSaidas)}</p>
+            <p className="text-2xl font-bold text-rose-600 mt-1">{formatCurrencyBRL(resumo.saidas)}</p>
+            <span className="text-[11px] text-slate-400 mt-0.5 block">{periodoSubtitulo}</span>
           </div>
           <div className="p-3 bg-rose-50 rounded-lg text-rose-600">
             <ArrowDownCircle className="h-7 w-7" />
@@ -313,11 +453,12 @@ export default function Financeiro() {
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Saldo Atual</span>
-            <p className={`text-2xl font-bold mt-1 ${saldo >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
-              {formatarMoeda(saldo)}
+            <p className={`text-2xl font-bold mt-1 ${resumo.saldo >= 0 ? 'text-blue-600' : 'text-rose-600'}`}>
+              {formatCurrencyBRL(resumo.saldo)}
             </p>
+            <span className="text-[11px] text-slate-400 mt-0.5 block">{periodoSubtitulo}</span>
           </div>
-          <div className={`p-3 rounded-lg ${saldo >= 0 ? 'bg-blue-50 text-blue-600' : 'bg-rose-50 text-rose-600'}`}>
+          <div className={`p-3 rounded-lg ${resumo.saldo >= 0 ? 'bg-blue-50 text-blue-600' : 'bg-rose-50 text-rose-600'}`}>
             <Wallet className="h-7 w-7" />
           </div>
         </div>
@@ -326,7 +467,7 @@ export default function Financeiro() {
       {/* Formulário de Novo Lançamento com Vínculo ao Paciente */}
       <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
         <h2 className="text-lg font-bold text-slate-800 mb-4 flex items-center gap-2">
-          <PlusCircle className="h-5 w-5 text-indigo-600" />
+          <PlusCircle className="h-5 w-5 text-[#5A3E2D]" />
           Novo Lançamento Financeiro
         </h2>
         <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
@@ -338,7 +479,7 @@ export default function Financeiro() {
               value={descricao}
               onChange={(e) => setDescricao(e.target.value)}
               required
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
             />
           </div>
 
@@ -350,7 +491,7 @@ export default function Financeiro() {
               value={valor}
               onChange={(e) => setValor(e.target.value)}
               required
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
             />
           </div>
 
@@ -362,7 +503,7 @@ export default function Financeiro() {
                 setTipo(e.target.value);
                 setCategoria(e.target.value === 'entrada' ? 'Procedimento' : 'Material');
               }}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
             >
               <option value="entrada">Entrada (+)</option>
               <option value="saida">Saída (-)</option>
@@ -374,7 +515,7 @@ export default function Financeiro() {
             <select
               value={categoria}
               onChange={(e) => setCategoria(e.target.value)}
-              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
             >
               {tipo === 'entrada' ? (
                 <>
@@ -402,7 +543,7 @@ export default function Financeiro() {
               <select
                 value={pacienteId}
                 onChange={(e) => setPacienteId(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
               >
                 <option value="">Nenhum (Geral)</option>
                 {pacientes.map((p) => (
@@ -420,7 +561,7 @@ export default function Financeiro() {
                 value={data}
                 onChange={(e) => setData(e.target.value)}
                 required
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
               />
             </div>
           )}
@@ -433,7 +574,7 @@ export default function Financeiro() {
                 value={data}
                 onChange={(e) => setData(e.target.value)}
                 required
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
               />
             </div>
           )}
@@ -442,7 +583,7 @@ export default function Financeiro() {
             <button
               type="submit"
               disabled={salvando}
-              className="w-full sm:w-auto px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition-colors shadow-sm disabled:opacity-50"
+              className="w-full sm:w-auto px-6 py-2 bg-[#5A3E2D] hover:bg-[#473022] text-white text-sm font-semibold rounded-lg transition-colors shadow-sm disabled:opacity-50"
             >
               {salvando ? 'Processando...' : 'Adicionar Lançamento'}
             </button>
@@ -450,25 +591,105 @@ export default function Financeiro() {
         </form>
       </div>
 
-      {/* Histórico com suporte a nome do paciente */}
+      {/* Histórico com suporte a nome do paciente e filtros */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-800">Histórico de Movimentações</h2>
-          <button
-            onClick={carregarTransacoes}
-            disabled={loading}
-            title="Atualizar lista"
-            className="p-1.5 text-slate-500 hover:text-indigo-600 rounded-md hover:bg-slate-100 transition-colors"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+        <div className="p-4 border-b border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-slate-800">Histórico de Movimentações</h2>
+              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FAF5F0] text-[#5A3E2D] border border-[#EADBCE]">
+                {transacoesFiltradas.length}
+              </span>
+            </div>
+            <button
+              onClick={carregarTransacoes}
+              disabled={loading}
+              title="Atualizar lista"
+              className="p-1.5 text-slate-500 hover:text-[#5A3E2D] rounded-md hover:bg-slate-100 transition-colors"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-center">
+            <div className="relative sm:col-span-2 lg:col-span-2">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={buscaFiltro}
+                onChange={(e) => setBuscaFiltro(e.target.value)}
+                placeholder="Buscar descrição, paciente ou categoria..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Filter className="h-3.5 w-3.5 text-[#8C5C4A] shrink-0" />
+              <select
+                value={tipoFiltro}
+                onChange={(e) => setTipoFiltro(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
+              >
+                <option value="todos">Todos os tipos</option>
+                <option value="entrada">Entradas (+)</option>
+                <option value="saida">Saídas (-)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <select
+                value={categoriaFiltro}
+                onChange={(e) => setCategoriaFiltro(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
+              >
+                <option value="Todas">Todas as categorias</option>
+                {categoriasDisponiveis.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+
+              {temFiltrosListaAtivos && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTipoFiltro('todos');
+                    setCategoriaFiltro('Todas');
+                    setBuscaFiltro('');
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-[#5A3E2D] bg-[#FAF5F0] hover:bg-[#F3E8DE] border border-[#D8C4B2] rounded-lg whitespace-nowrap transition-colors"
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">Carregando movimentações...</div>
-        ) : transacoes.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
-            Nenhuma transação registrada ainda.
+        ) : transacoesFiltradas.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500 space-y-2">
+            <p>
+              {transacoes.length === 0
+                ? 'Nenhuma transação registrada ainda.'
+                : 'Nenhuma transação encontrada para o período ou filtros selecionados.'}
+            </p>
+            {(temFiltrosListaAtivos || mesFiltro !== 'todos') && transacoes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMesFiltro('todos');
+                  setTipoFiltro('todos');
+                  setCategoriaFiltro('Todas');
+                  setBuscaFiltro('');
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#FAF5F0] text-[#5A3E2D] border border-[#D8C4B2] hover:bg-[#F3E8DE]"
+              >
+                Ver todos os lançamentos
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -484,16 +705,16 @@ export default function Financeiro() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {transacoes.map((item) => {
-                  const nomePaciente = item.pacientes?.nome || (item.paciente_id && pacientes.find(p => p.id === item.paciente_id)?.nome);
+                {transacoesFiltradas.map((item) => {
+                  const nomePaciente = resolverNomePacienteTransacao(item, pacientes);
                   return (
                     <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{formatarData(item.data)}</td>
+                      <td className="px-4 py-3 text-slate-600 whitespace-nowrap">{formatDateBR(item.data)}</td>
                       <td className="px-4 py-3 font-medium text-slate-800">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span>{item.descricao}</span>
                           {nomePaciente && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-full border border-indigo-200">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-[#FAF5F0] text-[#5A3E2D] px-2 py-0.5 rounded-full border border-[#D8C4B2]">
                               <User className="h-3 w-3" />
                               {nomePaciente}
                             </span>
@@ -524,7 +745,7 @@ export default function Financeiro() {
                       <td className={`px-4 py-3 text-right font-semibold whitespace-nowrap ${
                         item.tipo === 'entrada' ? 'text-emerald-600' : 'text-rose-600'
                       }`}>
-                        {item.tipo === 'entrada' ? '+' : '-'} {formatarMoeda(item.valor)}
+                        {item.tipo === 'entrada' ? '+' : '-'} {formatCurrencyBRL(item.valor)}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <button

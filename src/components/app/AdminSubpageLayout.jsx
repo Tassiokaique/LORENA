@@ -26,7 +26,9 @@ export default function AdminSubpageLayout({
   return (
     <div className="space-y-4 animate-screen-enter">
       {showBackButton && (
-        <BackToMenuButton onClick={onBackToMenu} label={backLabel} />
+        <div className="no-print">
+          <BackToMenuButton onClick={onBackToMenu} label={backLabel} />
+        </div>
       )}
       <Suspense fallback={<AdminSubpageLoadingFallback />}>
         {children}

@@ -16,6 +16,7 @@ import {
   getAnamnesePaciente,
   salvarAnamnesePaciente
 } from '../lib/anamneseService';
+import { notifyWarning, notifyError } from '../lib/feedback';
 
 export default function FormularioAnamnese({ paciente, onVoltar, onConcluido, onAgendar }) {
   const [perguntas, setPerguntas] = useState([]);
@@ -98,7 +99,7 @@ export default function FormularioAnamnese({ paciente, onVoltar, onConcluido, on
   async function handleSalvar(e) {
     if (e) e.preventDefault();
     if (!paciente?.id) {
-      alert('Paciente não identificado.');
+      notifyWarning('Paciente não identificado.');
       return;
     }
 
@@ -118,7 +119,7 @@ export default function FormularioAnamnese({ paciente, onVoltar, onConcluido, on
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       console.error('Erro ao salvar anamnese:', err);
-      alert('Ocorreu um erro ao salvar sua anamnese. Suas respostas foram salvas localmente.');
+      notifyError('Ocorreu um erro ao salvar sua anamnese. Suas respostas foram salvas localmente.');
     } finally {
       setSalvando(false);
     }

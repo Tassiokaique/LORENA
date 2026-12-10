@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { secureStorage } from '../lib/secureStorage';
+import { STORAGE_KEYS } from '../lib/constants';
+import { getLocalDateISO } from '../lib/formatters';
 import {
   Sparkles,
   Calendar,
@@ -38,11 +40,11 @@ export default function DesktopWelcome({ onFinish }) {
 
   // Carrega notificações reais do dia (agendamentos de hoje e solicitações/mensagens não lidas)
   useEffect(() => {
-    const hojeStr = new Date().toISOString().split('T')[0];
+    const hojeStr = getLocalDateISO();
 
     // 1. Carregamento instantâneo do cache local seguro
     try {
-      const parsed = secureStorage.getItem('odontomanager_agenda_cache_v1', []);
+      const parsed = secureStorage.getItem(STORAGE_KEYS.AGENDA_CACHE, []);
       if (Array.isArray(parsed)) {
         const doDia = parsed.filter((c) => c.data === hojeStr && c.status !== 'Cancelado');
         const pendentes = parsed.filter((c) => c.status === 'Solicitado');
@@ -68,7 +70,7 @@ export default function DesktopWelcome({ onFinish }) {
           .order('horario', { ascending: true });
 
         if (!error && data) {
-          secureStorage.setItem('odontomanager_agenda_cache_v1', data);
+          secureStorage.setItem(STORAGE_KEYS.AGENDA_CACHE, data);
           const doDia = data.filter((c) => c.data === hojeStr && c.status !== 'Cancelado');
           const pendentes = data.filter((c) => c.status === 'Solicitado');
           setConsultasHoje(doDia);
@@ -187,7 +189,12 @@ export default function DesktopWelcome({ onFinish }) {
                 </div>
 
                 {/* Lista de Consultas de Hoje */}
-                {consultasHoje.length > 0 ? (
+                {loading ? (
+                  <div className="mt-3 py-4 px-2 rounded-xl bg-white/[0.02] border border-white/5 flex items-center justify-center gap-2 text-xs text-[#C4B2A2]">
+                    <div className="w-3.5 h-3.5 rounded-full border-2 border-[#E2C17C] border-t-transparent animate-spin" />
+                    <span>Carregando agendamentos...</span>
+                  </div>
+                ) : consultasHoje.length > 0 ? (
                   <div className="space-y-1.5 mt-3">
                     {consultasHoje.slice(0, 2).map((c) => (
                       <div
@@ -252,7 +259,12 @@ export default function DesktopWelcome({ onFinish }) {
                 </div>
 
                 {/* Lista de Solicitações do Portal */}
-                {solicitacoesPendentes.length > 0 ? (
+                {loading ? (
+                  <div className="mt-3 py-4 px-2 rounded-xl bg-white/[0.02] border border-white/5 flex items-center justify-center gap-2 text-xs text-[#C4B2A2]">
+                    <div className="w-3.5 h-3.5 rounded-full border-2 border-purple-300 border-t-transparent animate-spin" />
+                    <span>Verificando solicitações...</span>
+                  </div>
+                ) : solicitacoesPendentes.length > 0 ? (
                   <div className="space-y-1.5 mt-3">
                     {solicitacoesPendentes.slice(0, 2).map((sol) => (
                       <div

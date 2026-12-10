@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { withExponentialBackoff } from '../lib/resilience';
-import { CONTEUDOS_CATEGORIAS_INTERNAS } from '../lib/constants';
+import { CONTEUDOS_CATEGORIAS_INTERNAS, STORAGE_KEYS } from '../lib/constants';
+import { secureStorage } from '../lib/secureStorage';
 import { uploadArquivoSeguro } from '../lib/mediaUploadService';
 import { resolverMidiasSeguras, extrairCaminhoStorage } from '../lib/storageService';
+import { notifyError, confirmAction } from '../lib/feedback';
 import {
   BookOpen,
   Plus,
@@ -21,7 +23,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 
-const CONTEUDOS_CACHE_KEY = 'odontomanager_conteudos_cache_v1';
+const CONTEUDOS_CACHE_KEY = STORAGE_KEYS.CONTEUDOS_CACHE;
 
 const CATEGORIAS = [
   'Meus Trabalhos (Portfólio)',
@@ -61,11 +63,10 @@ export default function Conteudos() {
     setLoading(true);
 
     try {
-      const raw = localStorage.getItem(CONTEUDOS_CACHE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
+      const parsed = secureStorage.getItem(CONTEUDOS_CACHE_KEY, []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
         setConteudos(
-          (parsed || []).filter(
+          parsed.filter(
             (c) => !CONTEUDOS_CATEGORIAS_INTERNAS.includes(c.categoria) && c.categoria !== 'Solicitacao_PIN'
           )
         );
@@ -96,7 +97,7 @@ export default function Conteudos() {
         const apenasArtigos = data.filter(
           (c) => !CONTEUDOS_CATEGORIAS_INTERNAS.includes(c.categoria) && c.categoria !== 'Solicitacao_PIN'
         );
-        localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(apenasArtigos));
+        secureStorage.setItem(CONTEUDOS_CACHE_KEY, apenasArtigos);
         const comUrlsSeguras = await resolverMidiasSeguras(apenasArtigos, 86400, supabase, 'imagem_url');
         setConteudos(comUrlsSeguras);
       }
@@ -151,14 +152,14 @@ export default function Conteudos() {
       });
 
       if (res.erro) {
-        alert(res.erro);
+        notifyError(res.erro);
         return;
       }
 
       // Persiste caminho canônico no banco (ou base64 offline) para assinar sob demanda
       setImagemUrl(res.caminho || res.base64Fallback || '');
     } catch (err) {
-      alert('Erro ao enviar mídia: ' + err.message);
+      notifyError('Erro ao enviar mídia: ' + err.message);
     } finally {
       setUploadingImg(false);
       e.target.value = '';
@@ -199,14 +200,14 @@ export default function Conteudos() {
           if (data && data[0]) {
             const lista = conteudos.map((c) => (c.id === editandoId ? data[0] : c));
             setConteudos(lista);
-            localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+            secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
           }
         } else {
           const lista = conteudos.map((c) =>
             c.id === editandoId ? { ...c, ...payload } : c
           );
           setConteudos(lista);
-          localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+          secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
         }
       } else {
         // Criar novo
@@ -216,7 +217,7 @@ export default function Conteudos() {
           if (data && data[0]) {
             const lista = [data[0], ...conteudos];
             setConteudos(lista);
-            localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+            secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
           }
         } else {
           const local = {
@@ -226,13 +227,13 @@ export default function Conteudos() {
           };
           const lista = [local, ...conteudos];
           setConteudos(lista);
-          localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+          secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
         }
       }
 
       fecharModal();
     } catch (err) {
-      alert('Erro ao salvar conteúdo: ' + err.message);
+      notifyError('Erro ao salvar conteúdo: ' + err.message);
     } finally {
       setSalvando(false);
     }
@@ -244,7 +245,7 @@ export default function Conteudos() {
       c.id === item.id ? { ...c, publicado: novoStatus } : c
     );
     setConteudos(lista);
-    localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+    secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
 
     if (!String(item.id).startsWith('offline-') && isSupabaseConfigured && navigator.onLine) {
       try {
@@ -256,11 +257,17 @@ export default function Conteudos() {
   }
 
   async function handleExcluir(id) {
-    if (!confirm('Deseja realmente excluir este conteúdo informativo?')) return;
+    const ok = await confirmAction({
+      title: 'Excluir Conteúdo',
+      message: 'Deseja realmente excluir este conteúdo informativo?',
+      confirmLabel: 'Excluir',
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     const lista = conteudos.filter((c) => c.id !== id);
     setConteudos(lista);
-    localStorage.setItem(CONTEUDOS_CACHE_KEY, JSON.stringify(lista));
+    secureStorage.setItem(CONTEUDOS_CACHE_KEY, lista);
     if (conteudoLendo?.id === id) setConteudoLendo(null);
 
     if (!String(id).startsWith('offline-') && isSupabaseConfigured && navigator.onLine) {
@@ -330,13 +337,13 @@ export default function Conteudos() {
             placeholder="Buscar orientações, dicas, pós-operatório..."
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-xs"
+            className="w-full pl-9 pr-4 py-2 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#A38F7A] shadow-xs"
           />
         </div>
 
         <button
           onClick={abrirModalNovo}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#5A3E2D] hover:bg-[#473022] text-white text-sm font-semibold rounded-xl transition-colors shadow-sm"
         >
           <Plus className="h-4 w-4" />
           Publicar Conteúdo
@@ -351,7 +358,7 @@ export default function Conteudos() {
             onClick={() => setFiltroCategoria(cat)}
             className={`px-3 py-1.5 text-xs font-semibold rounded-xl transition-colors ${
               filtroCategoria === cat
-                ? 'bg-indigo-600 text-white shadow-xs'
+                ? 'bg-[#5A3E2D] text-white shadow-xs'
                 : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
             }`}
           >
@@ -363,7 +370,7 @@ export default function Conteudos() {
       {/* Lista de Conteúdos */}
       {loading ? (
         <div className="p-12 text-center text-sm text-slate-500">
-          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-indigo-600" />
+          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-[#5A3E2D]" />
           Carregando conteúdos...
         </div>
       ) : conteudosFiltrados.length === 0 ? (
@@ -380,7 +387,7 @@ export default function Conteudos() {
           {!busca && filtroCategoria === 'Todas' && (
             <button
               onClick={handleCriarModeloExemplo}
-              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold rounded-xl border border-indigo-200 transition-colors"
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 bg-[#FAF5F0] hover:bg-[#F3E8DE] text-[#5A3E2D] text-xs font-semibold rounded-xl border border-[#D8C4B2] transition-colors"
             >
               <Sparkles className="h-4 w-4" />
               Criar Guia de Exemplo (Pós-Extração)
@@ -394,7 +401,7 @@ export default function Conteudos() {
               key={item.id}
               className={`bg-white rounded-2xl border shadow-xs overflow-hidden flex flex-col justify-between transition-all ${
                 item.publicado !== false
-                  ? 'border-slate-200 hover:border-indigo-300'
+                  ? 'border-slate-200 hover:border-[#C99C48]'
                   : 'border-dashed border-slate-300 opacity-80'
               }`}
             >
@@ -413,7 +420,7 @@ export default function Conteudos() {
                   </div>
                 ) : (
                   <div
-                    className="h-3 bg-gradient-to-r from-indigo-500 to-sky-500 cursor-pointer"
+                    className="h-3 bg-gradient-to-r from-[#5A3E2D] to-[#C99C48] cursor-pointer"
                     onClick={() => setConteudoLendo(item)}
                   />
                 )}
@@ -451,7 +458,7 @@ export default function Conteudos() {
 
                   <h3
                     onClick={() => setConteudoLendo(item)}
-                    className="font-bold text-slate-900 text-base leading-snug cursor-pointer hover:text-indigo-700 transition-colors"
+                    className="font-bold text-slate-900 text-base leading-snug cursor-pointer hover:text-[#5A3E2D] transition-colors"
                   >
                     {item.titulo}
                   </h3>
@@ -466,7 +473,7 @@ export default function Conteudos() {
               <div className="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2">
                 <button
                   onClick={() => setConteudoLendo(item)}
-                  className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 flex items-center gap-1"
+                  className="text-xs font-semibold text-[#5A3E2D] hover:text-[#3D281C] flex items-center gap-1"
                 >
                   <FileText className="h-3.5 w-3.5" />
                   Ler completo
@@ -486,7 +493,7 @@ export default function Conteudos() {
 
                   <button
                     onClick={() => abrirModalEditar(item)}
-                    className="p-1.5 text-slate-400 hover:text-indigo-600 rounded-md transition-colors"
+                    className="p-1.5 text-slate-400 hover:text-[#5A3E2D] rounded-md transition-colors"
                     title="Editar conteúdo"
                   >
                     <Edit3 className="h-4 w-4" />
@@ -512,7 +519,7 @@ export default function Conteudos() {
           <div className="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
               <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-indigo-600" />
+                <BookOpen className="h-4 w-4 text-[#5A3E2D]" />
                 {editandoId ? 'Editar Conteúdo Informativo' : 'Novo Conteúdo Informativo'}
               </h3>
               <button onClick={fecharModal} className="text-slate-400 hover:text-slate-600">
@@ -530,7 +537,7 @@ export default function Conteudos() {
                     placeholder="Ex: Cuidados após clareamento dental"
                     value={titulo}
                     onChange={(e) => setTitulo(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   />
                 </div>
 
@@ -539,7 +546,7 @@ export default function Conteudos() {
                   <select
                     value={categoria}
                     onChange={(e) => setCategoria(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   >
                     {CATEGORIAS.map((c) => (
                       <option key={c} value={c}>
@@ -559,7 +566,7 @@ export default function Conteudos() {
                   placeholder="Frase curta que aparece no cartão antes de abrir..."
                   value={resumo}
                   onChange={(e) => setResumo(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
               </div>
 
@@ -573,7 +580,7 @@ export default function Conteudos() {
                   placeholder="Escreva aqui as instruções passo a passo para o paciente..."
                   value={corpo}
                   onChange={(e) => setCorpo(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
               </div>
 
@@ -648,7 +655,7 @@ export default function Conteudos() {
                   type="checkbox"
                   checked={publicado}
                   onChange={(e) => setPublicado(e.target.checked)}
-                  className="rounded text-indigo-600 focus:ring-indigo-500"
+                  className="rounded text-[#5A3E2D] focus:ring-[#A38F7A]"
                 />
                 <span className="text-xs font-medium text-slate-700">
                   Publicar imediatamente (visível para os pacientes)
@@ -666,7 +673,7 @@ export default function Conteudos() {
                 <button
                   type="submit"
                   disabled={salvando || uploadingImg}
-                  className="px-5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs disabled:opacity-50"
+                  className="px-5 py-2 text-xs font-semibold text-white bg-[#5A3E2D] hover:bg-[#473022] rounded-lg transition-colors shadow-xs disabled:opacity-50"
                 >
                   {salvando ? 'Salvando...' : editandoId ? 'Salvar Alterações' : 'Publicar Conteúdo'}
                 </button>

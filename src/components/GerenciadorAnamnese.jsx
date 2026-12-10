@@ -21,6 +21,7 @@ import {
   salvarPerguntasAnamnese,
   PERGUNTAS_PADRAO
 } from '../lib/anamneseService';
+import { notifyWarning, confirmAction } from '../lib/feedback';
 
 export default function GerenciadorAnamnese({ onVoltar }) {
   const [perguntas, setPerguntas] = useState([]);
@@ -80,7 +81,7 @@ export default function GerenciadorAnamnese({ onVoltar }) {
       dispararNotificacao(feedbackMsg);
     } catch (err) {
       console.error('Erro ao salvar perguntas:', err);
-      alert('Erro ao sincronizar na nuvem. As alterações foram salvas localmente.');
+      notifyWarning('Erro ao sincronizar na nuvem. As alterações foram salvas localmente.');
     } finally {
       setSalvando(false);
     }
@@ -110,7 +111,7 @@ export default function GerenciadorAnamnese({ onVoltar }) {
   async function handleSalvarModal(e) {
     e.preventDefault();
     if (!textoForm.trim()) {
-      alert('Por favor, informe o texto da pergunta.');
+      notifyWarning('Por favor, informe o texto da pergunta.');
       return;
     }
 
@@ -146,7 +147,13 @@ export default function GerenciadorAnamnese({ onVoltar }) {
 
   // Excluir pergunta
   async function handleExcluirPergunta(id) {
-    if (!confirm('Deseja realmente remover esta pergunta da anamnese dos pacientes?')) return;
+    const ok = await confirmAction({
+      title: 'Remover Pergunta',
+      message: 'Deseja realmente remover esta pergunta da anamnese dos pacientes?',
+      confirmLabel: 'Remover',
+      variant: 'danger',
+    });
+    if (!ok) return;
     const filtradas = perguntas.filter((p) => p.id !== id);
     await persistirLista(filtradas, 'Pergunta excluída com sucesso.');
   }
@@ -173,12 +180,14 @@ export default function GerenciadorAnamnese({ onVoltar }) {
 
   // Restaurar padrão de fábrica
   async function handleRestaurarPadrao() {
-    if (
-      !confirm(
-        'Tem certeza de que deseja restaurar as perguntas recomendadas de fábrica? Suas perguntas personalizadas serão substituídas pelo modelo padrão odontológico.'
-      )
-    )
-      return;
+    const ok = await confirmAction({
+      title: 'Restaurar Padrão Odontológico',
+      message:
+        'Tem certeza de que deseja restaurar as perguntas recomendadas de fábrica? Suas perguntas personalizadas serão substituídas pelo modelo padrão odontológico.',
+      confirmLabel: 'Restaurar Padrão',
+      variant: 'danger',
+    });
+    if (!ok) return;
     await persistirLista(PERGUNTAS_PADRAO, 'Questionário restaurado para o padrão oficial odontológico!');
   }
 

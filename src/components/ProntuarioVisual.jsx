@@ -11,6 +11,8 @@ import {
   detectarTipoMidia,
   MEDIA_LIMITS,
 } from '../lib/mediaUploadService';
+import { getLocalDateISO } from '../lib/formatters';
+import { notifyWarning, notifyError, confirmAction } from '../lib/feedback';
 import { 
   Camera, 
   Video, 
@@ -41,7 +43,7 @@ export default function ProntuarioVisual({ paciente }) {
   const [previewUrl, setPreviewUrl] = useState('');
   const [titulo, setTitulo] = useState('');
   const [categoria, setCategoria] = useState('Antes');
-  const [dataRegistro, setDataRegistro] = useState(new Date().toISOString().split('T')[0]);
+  const [dataRegistro, setDataRegistro] = useState(() => getLocalDateISO());
   const [observacao, setObservacao] = useState('');
   const [uploading, setUploading] = useState(false);
 
@@ -109,7 +111,7 @@ export default function ProntuarioVisual({ paciente }) {
     if (!file) return;
 
     if (file.size > MEDIA_LIMITS.PRONTUARIO_MAX_BYTES) {
-      alert('O arquivo selecionado é maior que 35MB. Escolha fotos ou vídeos mais curtos.');
+      notifyWarning('O arquivo selecionado é maior que 35MB. Escolha fotos ou vídeos mais curtos.');
       return;
     }
 
@@ -214,7 +216,7 @@ export default function ProntuarioVisual({ paciente }) {
       fecharModalUpload();
     } catch (err) {
       console.error('Erro ao salvar mídia:', err);
-      alert('Erro no envio: ' + (err.message || 'Verifique as permissões de upload.'));
+      notifyError('Erro no envio: ' + (err.message || 'Verifique as permissões de upload.'));
     } finally {
       setUploading(false);
     }
@@ -230,7 +232,13 @@ export default function ProntuarioVisual({ paciente }) {
   }
 
   async function handleExcluirMidia(midia) {
-    if (!confirm('Deseja excluir esta mídia do prontuário?')) return;
+    const ok = await confirmAction({
+      title: 'Excluir Mídia do Prontuário',
+      message: 'Deseja excluir esta mídia do prontuário?',
+      confirmLabel: 'Excluir',
+      variant: 'danger',
+    });
+    if (!ok) return;
 
     const novas = midias.filter((m) => m.id !== midia.id);
     setMidias(novas);
@@ -307,7 +315,7 @@ export default function ProntuarioVisual({ paciente }) {
               onClick={() => { setFiltro(cat.id); setModoComparador(false); }}
               className={`px-2.5 py-1 text-xs rounded-lg font-medium transition-colors ${
                 filtro === cat.id && !modoComparador
-                  ? 'bg-indigo-600 text-white shadow-xs'
+                  ? 'bg-[#5A3E2D] text-white shadow-xs'
                   : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
@@ -319,8 +327,8 @@ export default function ProntuarioVisual({ paciente }) {
             onClick={() => setModoComparador(!modoComparador)}
             className={`px-2.5 py-1 text-xs rounded-lg font-semibold flex items-center gap-1.5 transition-colors ${
               modoComparador
-                ? 'bg-indigo-700 text-white shadow-xs'
-                : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                ? 'bg-[#473022] text-white shadow-xs'
+                : 'bg-[#FAF5F0] text-[#5A3E2D] hover:bg-[#F3E8DE] border border-[#D8C4B2]'
             }`}
           >
             <Columns className="h-3.5 w-3.5" />
@@ -345,7 +353,7 @@ export default function ProntuarioVisual({ paciente }) {
           {/* Botão Upload Geral */}
           <button
             onClick={() => setModalUploadAberto(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition-colors shadow-sm"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#5A3E2D] hover:bg-[#473022] text-white text-xs font-semibold rounded-lg transition-colors shadow-sm"
           >
             <Upload className="h-3.5 w-3.5" />
             Galeria / Vídeo
@@ -438,7 +446,7 @@ export default function ProntuarioVisual({ paciente }) {
       {/* GALERIA DE MÍDIAS */}
       {loading ? (
         <div className="py-12 text-center text-xs text-slate-400">
-          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-indigo-600" />
+          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-[#5A3E2D]" />
           Carregando fotos e vídeos...
         </div>
       ) : midiasFiltradas.length === 0 ? (
@@ -464,8 +472,8 @@ export default function ProntuarioVisual({ paciente }) {
                   <div className="relative w-full h-full bg-slate-900 flex items-center justify-center">
                     <video src={midia.url} className="w-full h-full object-cover opacity-70" />
                     <div className="absolute inset-0 flex items-center justify-center">
-                      <div className="w-10 h-10 rounded-full bg-white/90 text-indigo-700 flex items-center justify-center shadow-md">
-                        <Play className="h-5 w-5 fill-indigo-700 ml-0.5" />
+                      <div className="w-10 h-10 rounded-full bg-white/90 text-[#5A3E2D] flex items-center justify-center shadow-md">
+                        <Play className="h-5 w-5 fill-[#5A3E2D] ml-0.5" />
                       </div>
                     </div>
                   </div>
@@ -515,7 +523,7 @@ export default function ProntuarioVisual({ paciente }) {
                 <div className="flex items-center justify-between pt-2 mt-2 border-t border-slate-100">
                   <button
                     onClick={() => setMidiaSelecionada(midia)}
-                    className="text-indigo-600 hover:text-indigo-800 text-[11px] font-medium flex items-center gap-1"
+                    className="text-[#5A3E2D] hover:text-[#3D281C] text-[11px] font-medium flex items-center gap-1"
                   >
                     <Eye className="h-3 w-3" />
                     Ampliar
@@ -578,11 +586,11 @@ export default function ProntuarioVisual({ paciente }) {
                   <button
                     type="button"
                     onClick={() => inputGaleriaRef.current?.click()}
-                    className="p-2.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-xl flex flex-col items-center justify-center text-center transition-colors"
+                    className="p-2.5 bg-[#FAF5F0] hover:bg-[#F3E8DE] border border-[#D8C4B2] text-[#473022] rounded-xl flex flex-col items-center justify-center text-center transition-colors"
                   >
-                    <ImageIcon className="h-5 w-5 mb-1 text-indigo-600" />
+                    <ImageIcon className="h-5 w-5 mb-1 text-[#5A3E2D]" />
                     <span className="text-[11px] font-bold">Galeria</span>
-                    <span className="text-[9px] text-indigo-600">Do aparelho</span>
+                    <span className="text-[9px] text-[#5A3E2D]">Do aparelho</span>
                   </button>
                 </div>
               </div>
@@ -611,7 +619,7 @@ export default function ProntuarioVisual({ paciente }) {
                     value={titulo}
                     onChange={(e) => setTitulo(e.target.value)}
                     required
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   />
                 </div>
 
@@ -620,7 +628,7 @@ export default function ProntuarioVisual({ paciente }) {
                   <select
                     value={categoria}
                     onChange={(e) => setCategoria(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   >
                     <option value="Antes">Antes (Início)</option>
                     <option value="Evolução">Evolução (Durante)</option>
@@ -639,7 +647,7 @@ export default function ProntuarioVisual({ paciente }) {
                   value={dataRegistro}
                   onChange={(e) => setDataRegistro(e.target.value)}
                   required
-                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
               </div>
 
@@ -651,7 +659,7 @@ export default function ProntuarioVisual({ paciente }) {
                   placeholder="Ex: Moldagem inicial com alginato, cor A2..."
                   value={observacao}
                   onChange={(e) => setObservacao(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
               </div>
 
@@ -666,7 +674,7 @@ export default function ProntuarioVisual({ paciente }) {
                 <button
                   type="submit"
                   disabled={uploading || !arquivo}
-                  className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs disabled:opacity-50"
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-[#5A3E2D] hover:bg-[#473022] rounded-lg transition-colors shadow-xs disabled:opacity-50"
                 >
                   {uploading ? 'Salvando na Nuvem...' : 'Salvar no Prontuário'}
                 </button>
@@ -682,7 +690,7 @@ export default function ProntuarioVisual({ paciente }) {
           <div className="max-w-4xl w-full max-h-[90vh] flex flex-col justify-between">
             <div className="flex items-center justify-between text-white pb-3">
               <div>
-                <span className="text-xs uppercase font-bold tracking-wider text-indigo-400">
+                <span className="text-xs uppercase font-bold tracking-wider text-[#DFB96E]">
                   {midiaSelecionada.categoria}
                 </span>
                 <h4 className="text-base font-bold">{midiaSelecionada.titulo}</h4>
@@ -717,7 +725,7 @@ export default function ProntuarioVisual({ paciente }) {
 
             {midiaSelecionada.observacao && (
               <div className="p-3 bg-white/10 rounded-xl text-white text-xs mt-2 backdrop-blur-xs">
-                <span className="font-semibold text-indigo-300">Anotação Clínica: </span>
+                <span className="font-semibold text-[#DFB96E]">Anotação Clínica: </span>
                 {midiaSelecionada.observacao}
               </div>
             )}

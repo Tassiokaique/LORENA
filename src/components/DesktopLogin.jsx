@@ -1,18 +1,23 @@
 import React, { useState } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { validarSenhaAdmin } from '../lib/authCrypto';
-import { secureStorage } from '../lib/secureStorage';
+import { STORAGE_KEYS } from '../lib/constants';
 import { Lock, Eye, EyeOff, ShieldCheck, ArrowRight, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
 
 export default function DesktopLogin({ onLoginSuccess }) {
   const [lembrar, setLembrar] = useState(() => {
-    return localStorage.getItem('odontomanager_desktop_remember') === 'true';
+    try {
+      return localStorage.getItem(STORAGE_KEYS.DESKTOP_REMEMBER) === 'true';
+    } catch {
+      return false;
+    }
   });
 
   const [senha, setSenha] = useState(() => {
-    const isRemembered = localStorage.getItem('odontomanager_desktop_remember') === 'true';
-    if (isRemembered) {
-      return secureStorage.getItem('odontomanager_admin_pwd') || localStorage.getItem('odontomanager_admin_pwd') || '';
+    try {
+      localStorage.removeItem(STORAGE_KEYS.ADMIN_PWD);
+    } catch {
+      // Ignora ambientes sem localStorage
     }
     return '';
   });
@@ -40,10 +45,10 @@ export default function DesktopLogin({ onLoginSuccess }) {
         return;
       }
 
-      if (lembrar) {
-        localStorage.setItem('odontomanager_desktop_remember', 'true');
-      } else {
-        localStorage.setItem('odontomanager_desktop_remember', 'false');
+      try {
+        localStorage.setItem(STORAGE_KEYS.DESKTOP_REMEMBER, lembrar ? 'true' : 'false');
+      } catch {
+        // Ignora erro de persistência local
       }
 
       onLoginSuccess();
@@ -56,7 +61,7 @@ export default function DesktopLogin({ onLoginSuccess }) {
   }
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-[#1C100A] via-[#2B1910] to-[#120905] text-[#FAF5F0] flex items-center justify-center p-4 sm:p-8 select-none relative overflow-hidden font-sans">
+    <div className="min-h-screen w-full bg-gradient-to-br from-[#1C100A] via-[#2B1910] to-[#120905] text-[#FAF5F0] flex items-center justify-center p-4 sm:p-8 relative overflow-hidden font-sans">
       {/* Luzes difusas de ambiente douradas */}
       <div className="absolute top-1/4 left-1/4 -translate-x-1/2 -translate-y-1/2 w-96 h-96 bg-[#E2C17C]/15 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-[#8C5C4A]/20 rounded-full blur-3xl pointer-events-none" />

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   withExponentialBackoff,
@@ -9,10 +9,26 @@ import {
   getLocalCache,
 } from '../lib/resilience';
 import { registrarTransacaoComFallback } from '../lib/financeiroService';
-import { getLocalDateISO, parseCurrencyInput } from '../lib/formatters';
+import { getLocalDateISO, parseCurrencyInput, buildWhatsAppUrl } from '../lib/formatters';
 import { secureStorage } from '../lib/secureStorage';
+import { STORAGE_KEYS } from '../lib/constants';
+import {
+  obterSemanaDaData,
+  formatarIntervaloSemana,
+  detectarConflitoHorario,
+  agruparConsultasPorDia,
+} from '../lib/agendaUtils';
+import {
+  notifySuccess,
+  notifyWarning,
+  notifyInfo,
+  notifyError,
+  confirmAction,
+} from '../lib/feedback';
 import { 
   Calendar as CalendarIcon, 
+  CalendarDays,
+  List,
   Clock, 
   Plus, 
   CheckCircle2, 
@@ -31,18 +47,20 @@ import {
   AlertTriangle
 } from 'lucide-react';
 
-const AGENDA_CACHE_KEY = 'odontomanager_agenda_cache_v1';
+const AGENDA_CACHE_KEY = STORAGE_KEYS.AGENDA_CACHE;
 
 export default function Agenda({ onNavigateToFinanceiro }) {
   const [dataSelecionada, setDataSelecionada] = useState(
-    new Date().toISOString().split('T')[0]
+    () => getLocalDateISO()
   );
+  const [modoVisualizacao, setModoVisualizacao] = useState('dia');
   const [consultas, setConsultas] = useState([]);
   const [pacientes, setPacientes] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Modal Agendamento
   const [modalAberto, setModalAberto] = useState(false);
+  const [dataModal, setDataModal] = useState(() => getLocalDateISO());
   const [salvando, setSalvando] = useState(false);
   const [pacienteId, setPacienteId] = useState('');
   const [nomeAvulso, setNomeAvulso] = useState('');
@@ -60,7 +78,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
   // Carrega pacientes cadastrados para o dropdown
   const carregarPacientes = useCallback(async () => {
     try {
-      const dataPacientes = secureStorage.getItem('odontomanager_pacientes_cache_v1');
+      const dataPacientes = secureStorage.getItem(STORAGE_KEYS.PACIENTES_CACHE);
       if (dataPacientes && Array.isArray(dataPacientes)) setPacientes(dataPacientes);
 
       if (isSupabaseConfigured && navigator.onLine) {
@@ -134,11 +152,16 @@ export default function Agenda({ onNavigateToFinanceiro }) {
   function mudarDia(offset) {
     const d = new Date(dataSelecionada + 'T12:00:00');
     d.setDate(d.getDate() + offset);
-    setDataSelecionada(d.toISOString().split('T')[0]);
+    setDataSelecionada(getLocalDateISO(d));
   }
 
   function irParaHoje() {
-    setDataSelecionada(new Date().toISOString().split('T')[0]);
+    setDataSelecionada(getLocalDateISO());
+  }
+
+  function abrirModalAgendamento(dataAlvo = dataSelecionada) {
+    setDataModal(dataAlvo || getLocalDateISO());
+    setModalAberto(true);
   }
 
   // Salvar novo agendamento
@@ -150,18 +173,40 @@ export default function Agenda({ onNavigateToFinanceiro }) {
 
     if (pacienteId === 'avulso') {
       if (!nomeAvulso.trim()) {
-        alert('Informe o nome do paciente.');
+        notifyWarning('Informe o nome do paciente.');
         return;
       }
       nomeFinal = nomeAvulso.trim();
     } else {
       const p = pacientes.find((item) => item.id === pacienteId);
       if (!p) {
-        alert('Selecione um paciente.');
+        notifyWarning('Selecione um paciente.');
         return;
       }
       nomeFinal = p.nome;
       pId = p.id;
+    }
+
+    const dataFinal = dataModal || dataSelecionada;
+    const duracaoNum = parseInt(duracao, 10) || 60;
+
+    const conflito = detectarConflitoHorario(consultas, {
+      data: dataFinal,
+      horario,
+      duracao_minutos: duracaoNum,
+    });
+
+    if (conflito) {
+      const nomeConflito = conflito.pacientes?.nome || conflito.nome_paciente_avulso || 'Outro paciente';
+      const horaConflito = String(conflito.horario || '').substring(0, 5);
+      const confirmarEncaixe = await confirmAction({
+        title: 'Conflito de horário detectado',
+        message: `Já existe consulta de ${nomeConflito} às ${horaConflito} (${conflito.duracao_minutos || 60} min) em ${dataFinal.split('-').reverse().join('/')}. Deseja agendar mesmo assim (encaixe)?`,
+        confirmLabel: 'Agendar Encaixe',
+        cancelLabel: 'Ajustar Horário',
+        variant: 'primary',
+      });
+      if (!confirmarEncaixe) return;
     }
 
     setSalvando(true);
@@ -169,9 +214,9 @@ export default function Agenda({ onNavigateToFinanceiro }) {
     const novo = {
       paciente_id: pId,
       nome_paciente_avulso: pId ? null : nomeFinal,
-      data: dataSelecionada,
+      data: dataFinal,
       horario,
-      duracao_minutos: parseInt(duracao),
+      duracao_minutos: duracaoNum,
       procedimento: procedimento.trim(),
       status: 'Agendado',
       observacoes: observacoes.trim(),
@@ -189,7 +234,9 @@ export default function Agenda({ onNavigateToFinanceiro }) {
           const atualizadas = [...consultas, data[0]];
           setConsultas(atualizadas);
           secureStorage.setItem(AGENDA_CACHE_KEY, atualizadas);
+          setDataSelecionada(dataFinal);
           fecharModal();
+          notifySuccess('Consulta agendada com sucesso!');
           return;
         }
       }
@@ -216,9 +263,11 @@ export default function Agenda({ onNavigateToFinanceiro }) {
         localId: local.id,
       });
 
+      setDataSelecionada(dataFinal);
       fecharModal();
+      notifyInfo('Sem conexão: consulta salva localmente e será sincronizada automaticamente.');
     } catch (err) {
-      alert('Erro ao agendar consulta: ' + err.message);
+      notifyError('Erro ao agendar consulta: ' + err.message);
     } finally {
       setSalvando(false);
     }
@@ -226,6 +275,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
 
   function fecharModal() {
     setModalAberto(false);
+    setDataModal(dataSelecionada);
     setPacienteId(pacientes[0]?.id || 'avulso');
     setNomeAvulso('');
     setHorario('09:00');
@@ -267,7 +317,13 @@ export default function Agenda({ onNavigateToFinanceiro }) {
 
   // Excluir agendamento
   async function handleExcluirConsulta(id) {
-    if (!confirm('Deseja realmente desmarcar esta consulta?')) return;
+    const confirmou = await confirmAction({
+      title: 'Desmarcar consulta?',
+      message: 'Deseja realmente desmarcar esta consulta?',
+      confirmLabel: 'Desmarcar',
+      variant: 'danger',
+    });
+    if (!confirmou) return;
 
     const atualizadas = consultas.filter((c) => c.id !== id);
     setConsultas(atualizadas);
@@ -293,7 +349,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
 
     const valorNum = parseCurrencyInput(valorCobrado);
     if (!Number.isFinite(valorNum) || valorNum <= 0) {
-      alert('Informe um valor válido.');
+      notifyWarning('Informe um valor válido.');
       return;
     }
 
@@ -321,15 +377,15 @@ export default function Agenda({ onNavigateToFinanceiro }) {
         throw new Error(res.erro || 'Não foi possível registrar o lançamento.');
       }
 
-      alert(
-        res.offline
-          ? 'Sem conexão no momento: lançamento salvo localmente e será sincronizado automaticamente!'
-          : 'Lançamento financeiro registrado com sucesso!'
-      );
+      if (res.offline) {
+        notifyInfo('Sem conexão no momento: lançamento salvo localmente e será sincronizado automaticamente!');
+      } else {
+        notifySuccess('Lançamento financeiro registrado com sucesso!');
+      }
       setModalCobrancaAberto(false);
       setConsultaParaCobrar(null);
     } catch (err) {
-      alert('Erro ao registrar no financeiro: ' + err.message);
+      notifyError('Erro ao registrar no financeiro: ' + err.message);
     } finally {
       setSalvandoCobranca(false);
     }
@@ -340,32 +396,32 @@ export default function Agenda({ onNavigateToFinanceiro }) {
     const tel = consulta.pacientes?.telefone;
     if (!tel) return null;
 
-    const limpo = tel.replace(/\D/g, '');
-    const num = limpo.length <= 11 ? `55${limpo}` : limpo;
-
     const nomePac = consulta.pacientes?.nome?.split(' ')[0] || 'Paciente';
     const [ano, mes, dia] = consulta.data.split('-');
     const dataFormatada = `${dia}/${mes}`;
     const hora = consulta.horario.substring(0, 5);
 
-    const texto = encodeURIComponent(
-      `Olá, ${nomePac}! Tudo bem? 😊\n\nPassando para confirmar sua consulta odontológica com a *Dra. Lorena*:\n📅 Data: *${dataFormatada}*\n⏰ Horário: *${hora}*\n🦷 Procedimento: *${consulta.procedimento}*\n\nPor favor, responda com *SIM* para confirmar sua presença. Obrigado!`
-    );
+    const texto = `Olá, ${nomePac}! Tudo bem? 😊\n\nPassando para confirmar sua consulta odontológica com a *Dra. Lorena*:\n📅 Data: *${dataFormatada}*\n⏰ Horário: *${hora}*\n🦷 Procedimento: *${consulta.procedimento}*\n\nPor favor, responda com *SIM* para confirmar sua presença. Obrigado!`;
 
-    return `https://wa.me/${num}?text=${texto}`;
+    return buildWhatsAppUrl(tel, texto) || null;
   }
 
-  // Consultas do dia selecionado e solicitações pendentes
+  // Consultas do dia selecionado, semana atual e solicitações pendentes
   const consultasDoDia = consultas.filter((c) => c.data === dataSelecionada);
   const solicitacoesPendentes = consultas.filter((c) => c.status === 'Solicitado');
+  const diasSemana = useMemo(() => obterSemanaDaData(dataSelecionada), [dataSelecionada]);
+  const consultasPorDia = useMemo(
+    () => agruparConsultasPorDia(consultas, diasSemana.map((d) => d.iso)),
+    [consultas, diasSemana]
+  );
 
   function formatarDataCabecalho(dataStr) {
     if (!dataStr) return '';
     const [ano, mes, dia] = dataStr.split('-');
     const d = new Date(ano, mes - 1, dia);
-    const diasSemana = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+    const diasSemanaNomes = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
     const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-    return `${diasSemana[d.getDay()]}, ${dia} de ${meses[d.getMonth()]}`;
+    return `${diasSemanaNomes[d.getDay()]}, ${dia} de ${meses[d.getMonth()]}`;
   }
 
   const badgeStatus = {
@@ -390,7 +446,10 @@ export default function Agenda({ onNavigateToFinanceiro }) {
             {solicitacoesPendentes.map((sol) => (
               <button
                 key={sol.id}
-                onClick={() => setDataSelecionada(sol.data)}
+                onClick={() => {
+                  setDataSelecionada(sol.data);
+                  setModoVisualizacao('dia');
+                }}
                 className="text-xs bg-white hover:bg-purple-100 text-purple-900 border border-purple-200 px-3 py-1.5 rounded-xl font-medium transition-colors shadow-2xs"
               >
                 <strong>{sol.pacientes?.nome || 'Paciente'}</strong> • {sol.data.split('-').reverse().join('/')} às {sol.horario.substring(0, 5)} (Ver dia)
@@ -399,50 +458,84 @@ export default function Agenda({ onNavigateToFinanceiro }) {
           </div>
         </div>
       )}
-      {/* Barra de Navegação de Datas */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+      {/* Barra de Navegação de Datas e Modo Dia/Semana */}
+      <div className="bg-white rounded-2xl border border-[#EADBCE] p-4 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => mudarDia(-1)}
-            className="p-2 hover:bg-slate-100 text-slate-600 rounded-lg transition-colors"
-            title="Dia anterior"
+            type="button"
+            onClick={() => mudarDia(modoVisualizacao === 'semana' ? -7 : -1)}
+            className="p-2 hover:bg-[#F3E8DE] text-[#5A3E2D] rounded-lg transition-colors"
+            title={modoVisualizacao === 'semana' ? 'Semana anterior' : 'Dia anterior'}
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
 
           <button
+            type="button"
             onClick={irParaHoje}
-            className="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors"
+            className="px-3 py-1.5 text-xs font-semibold bg-[#FAF5F0] hover:bg-[#F3E8DE] text-[#5A3E2D] border border-[#EADBCE] rounded-lg transition-colors"
           >
             Hoje
           </button>
 
           <button
-            onClick={() => mudarDia(1)}
-            className="p-2 hover:bg-slate-100 text-slate-600 rounded-lg transition-colors"
-            title="Próximo dia"
+            type="button"
+            onClick={() => mudarDia(modoVisualizacao === 'semana' ? 7 : 1)}
+            className="p-2 hover:bg-[#F3E8DE] text-[#5A3E2D] rounded-lg transition-colors"
+            title={modoVisualizacao === 'semana' ? 'Próxima semana' : 'Próximo dia'}
           >
             <ChevronRight className="h-5 w-5" />
           </button>
 
-          <div className="ml-2">
-            <h2 className="text-base font-bold text-slate-800">
-              {formatarDataCabecalho(dataSelecionada)}
+          <div className="ml-1 sm:ml-2">
+            <h2 className="text-base font-bold text-[#3D281C]">
+              {modoVisualizacao === 'semana'
+                ? `Semana de ${formatarIntervaloSemana(diasSemana)}`
+                : formatarDataCabecalho(dataSelecionada)}
             </h2>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+        <div className="flex items-center gap-2 w-full lg:w-auto justify-between sm:justify-end flex-wrap">
+          {/* Alternador Dia / Semana */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-[#FAF5F0] border border-[#EADBCE]">
+            <button
+              type="button"
+              onClick={() => setModoVisualizacao('dia')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                modoVisualizacao === 'dia'
+                  ? 'bg-[#5A3E2D] text-white shadow-2xs'
+                  : 'text-[#5A3E2D] hover:bg-[#F3E8DE]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              Dia
+            </button>
+            <button
+              type="button"
+              onClick={() => setModoVisualizacao('semana')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                modoVisualizacao === 'semana'
+                  ? 'bg-[#5A3E2D] text-white shadow-2xs'
+                  : 'text-[#5A3E2D] hover:bg-[#F3E8DE]'
+              }`}
+            >
+              <CalendarDays className="h-3.5 w-3.5" />
+              Semana
+            </button>
+          </div>
+
           <input
             type="date"
             value={dataSelecionada}
             onChange={(e) => setDataSelecionada(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="px-3 py-1.5 text-xs border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
           />
 
           <button
-            onClick={() => setModalAberto(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition-colors shadow-sm whitespace-nowrap"
+            type="button"
+            onClick={() => abrirModalAgendamento(dataSelecionada)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#5A3E2D] hover:bg-[#473022] text-white text-xs font-semibold rounded-xl transition-colors shadow-sm whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             Agendar Consulta
@@ -450,11 +543,128 @@ export default function Agenda({ onNavigateToFinanceiro }) {
         </div>
       </div>
 
-      {/* Grade de Consultas do Dia */}
+      {/* Grade de Consultas (Dia ou Semana) */}
       {loading ? (
         <div className="p-12 text-center text-sm text-slate-500">
-          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-indigo-600" />
+          <RefreshCw className="h-5 w-5 animate-spin mx-auto mb-2 text-[#5A3E2D]" />
           Carregando agenda...
+        </div>
+      ) : modoVisualizacao === 'semana' ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
+          {diasSemana.map((dia) => {
+            const consultasDia = consultasPorDia[dia.iso] || [];
+            return (
+              <div
+                key={dia.iso}
+                className={`rounded-2xl border p-3 flex flex-col gap-2 min-h-[220px] transition-all ${
+                  dia.isHoje
+                    ? 'border-[#C99C48] bg-[#FAF5F0]/70 shadow-xs'
+                    : dia.isSelecionada
+                      ? 'border-[#5A3E2D] bg-white shadow-xs'
+                      : 'border-slate-200 bg-white'
+                }`}
+              >
+                {/* Cabeçalho do Dia na Semana */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => {
+                    setDataSelecionada(dia.iso);
+                    setModoVisualizacao('dia');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDataSelecionada(dia.iso);
+                      setModoVisualizacao('dia');
+                    }
+                  }}
+                  className="flex items-center justify-between pb-2 border-b border-[#EADBCE]/80 cursor-pointer group"
+                >
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#8C5C4A] block">
+                      {dia.diaSemanaCurto}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-lg font-extrabold text-[#3D281C] group-hover:text-[#5A3E2D]">
+                        {dia.diaNumero}
+                      </span>
+                      {dia.isHoje && (
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[#C99C48]/20 text-[#5A3E2D]">
+                          Hoje
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    {consultasDia.length > 0 && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[#FAF5F0] border border-[#D8C4B2] text-[#5A3E2D]">
+                        {consultasDia.length}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        abrirModalAgendamento(dia.iso);
+                      }}
+                      className="p-1 rounded-lg text-[#5A3E2D] hover:bg-[#F3E8DE] transition-colors"
+                      title={`Agendar em ${dia.iso.split('-').reverse().join('/')}`}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Lista compacta de atendimentos do dia */}
+                {consultasDia.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center text-[11px] text-stone-400 italic py-6">
+                    Livre
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 flex-1">
+                    {consultasDia.map((item) => {
+                      const nomePac = item.pacientes?.nome || item.nome_paciente_avulso || 'Paciente';
+                      const horaInicio = String(item.horario || '').substring(0, 5);
+                      const temAlerta = Boolean(
+                        item.pacientes?.anamnese?.alertaClinico ||
+                          (item.pacientes?.observacoes && item.pacientes.observacoes.includes('ALERTA'))
+                      );
+
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setDataSelecionada(dia.iso);
+                            setModoVisualizacao('dia');
+                          }}
+                          className="w-full text-left p-2 rounded-xl border border-[#EADBCE] bg-[#FAF8F5] hover:border-[#C99C48] hover:bg-[#FAF5F0] transition-colors space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-extrabold text-[#3D281C]">{horaInicio}</span>
+                            <div className="flex items-center gap-1">
+                              {temAlerta && (
+                                <AlertTriangle className="h-3 w-3 text-amber-600 shrink-0" aria-label="Alerta clínico" />
+                              )}
+                              <span
+                                className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${badgeStatus[item.status] || 'bg-slate-100 text-slate-700 border-slate-200'}`}
+                              >
+                                {item.status}
+                              </span>
+                            </div>
+                          </div>
+                          <p className="text-xs font-bold text-stone-800 truncate">{nomePac}</p>
+                          <p className="text-[11px] text-[#5A3E2D] truncate">{item.procedimento}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : consultasDoDia.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
@@ -474,13 +684,13 @@ export default function Agenda({ onNavigateToFinanceiro }) {
             return (
               <div
                 key={item.id}
-                className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-indigo-300 transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
+                className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs hover:border-[#C99C48] transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
               >
                 {/* Horário e Identificação */}
                 <div className="flex items-start gap-4">
-                  <div className="w-20 text-center py-2 px-1 bg-indigo-50 border border-indigo-100 rounded-xl flex-shrink-0">
-                    <span className="text-base font-bold text-indigo-900 block">{horaInicio}</span>
-                    <span className="text-[10px] text-indigo-600 font-medium">{item.duracao_minutos} min</span>
+                  <div className="w-20 text-center py-2 px-1 bg-[#FAF5F0] border border-[#EADBCE] rounded-xl flex-shrink-0">
+                    <span className="text-base font-bold text-[#3D281C] block">{horaInicio}</span>
+                    <span className="text-[10px] text-[#5A3E2D] font-medium">{item.duracao_minutos} min</span>
                   </div>
 
                   <div>
@@ -491,7 +701,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                       </span>
                     </div>
 
-                    <p className="text-xs font-semibold text-indigo-700 mt-1 flex items-center gap-1.5">
+                    <p className="text-xs font-semibold text-[#5A3E2D] mt-1 flex items-center gap-1.5">
                       <Sparkles className="h-3 w-3" />
                       {item.procedimento}
                     </p>
@@ -531,7 +741,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                   <select
                     value={item.status}
                     onChange={(e) => handleMudarStatus(item.id, e.target.value)}
-                    className="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white text-slate-700 font-medium focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   >
                     <option value="Solicitado">🟣 Solicitado</option>
                     <option value="Agendado">🟡 Agendado</option>
@@ -578,7 +788,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl border border-slate-200 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-3">
               <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-                <CalendarIcon className="h-4 w-4 text-indigo-600" />
+                <CalendarIcon className="h-4 w-4 text-[#5A3E2D]" />
                 Agendar Atendimento
               </h3>
               <button onClick={fecharModal} className="text-slate-400 hover:text-slate-600">
@@ -593,7 +803,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                 <select
                   value={pacienteId}
                   onChange={(e) => setPacienteId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 >
                   <option value="">Selecione um paciente cadastrado...</option>
                   {pacientes.map((p) => (
@@ -615,12 +825,23 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                     placeholder="Ex: João da Silva (Encaixe)"
                     value={nomeAvulso}
                     onChange={(e) => setNomeAvulso(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   />
                 </div>
               )}
 
-              {/* Data e Horário */}
+              {/* Data, Horário e Duração */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Data da Consulta *</label>
+                <input
+                  type="date"
+                  required
+                  value={dataModal}
+                  onChange={(e) => setDataModal(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
+                />
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Horário</label>
@@ -629,7 +850,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                     required
                     value={horario}
                     onChange={(e) => setHorario(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   />
                 </div>
 
@@ -638,7 +859,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                   <select
                     value={duracao}
                     onChange={(e) => setDuracao(e.target.value)}
-                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                   >
                     <option value={30}>30 minutos</option>
                     <option value={45}>45 minutos</option>
@@ -659,7 +880,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                   onChange={(e) => setProcedimento(e.target.value)}
                   required
                   placeholder="Ex: Clareamento, Limpeza, Canal..."
-                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
                 <datalist id="procedimentos-lista">
                   <option value="Avaliação Odontológica" />
@@ -681,7 +902,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                   placeholder="Ex: Primeira consulta, queixa de dor no molar..."
                   value={observacoes}
                   onChange={(e) => setObservacoes(e.target.value)}
-                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#A38F7A]"
                 />
               </div>
 
@@ -696,7 +917,7 @@ export default function Agenda({ onNavigateToFinanceiro }) {
                 <button
                   type="submit"
                   disabled={salvando}
-                  className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-xs disabled:opacity-50"
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-[#5A3E2D] hover:bg-[#473022] rounded-lg transition-colors shadow-xs disabled:opacity-50"
                 >
                   {salvando ? 'Salvando...' : 'Confirmar Agendamento'}
                 </button>

@@ -1,5 +1,5 @@
 import { supabase, isSupabaseConfigured } from './supabase.js';
-import { getLocalDateISO, parseCurrencyInput } from './formatters.js';
+import { getLocalDateISO, parseCurrencyInput, formatDateBR } from './formatters.js';
 import {
   withExponentialBackoff,
   getLocalCache,
@@ -118,36 +118,147 @@ export function resolverNomePacienteTransacao(transacao, pacientes = []) {
 }
 
 /**
- * Filtra transações por tipo, categoria, paciente e termo de busca.
+ * Filtra transações por tipo, categoria, paciente, mês (`YYYY-MM` ou `'todos'`) e termo de busca.
  *
  * @param {Array<object>} transacoes
- * @param {{ tipo?: string, categoria?: string, pacienteId?: string, busca?: string }} [filtros]
+ * @param {{ tipo?: string, categoria?: string, pacienteId?: string, busca?: string, mes?: string, pacientes?: Array<object> }} [filtros]
  * @returns {Array<object>}
  */
 export function filtrarTransacoes(
   transacoes,
-  { tipo = 'todos', categoria = 'Todas', pacienteId = '', busca = '' } = {}
+  { tipo = 'todos', categoria = 'Todas', pacienteId = '', busca = '', mes = 'todos', pacientes = [] } = {}
 ) {
   if (!Array.isArray(transacoes)) return [];
 
   const termo = typeof busca === 'string' ? busca.trim().toLowerCase() : '';
   const pidFiltro = pacienteId ? String(pacienteId) : '';
+  const mesFiltro = typeof mes === 'string' && /^\d{4}-\d{2}$/.test(mes.trim()) ? mes.trim() : '';
 
   return transacoes.filter((item) => {
     if (!item || typeof item !== 'object') return false;
+    if (mesFiltro && !String(item.data || '').startsWith(mesFiltro)) return false;
     if (tipo && tipo !== 'todos' && item.tipo !== tipo) return false;
     if (categoria && categoria !== 'Todas' && item.categoria !== categoria) return false;
     if (pidFiltro && String(item.paciente_id || '') !== pidFiltro) return false;
     if (termo) {
       const desc = String(item.descricao || '').toLowerCase();
       const cat = String(item.categoria || '').toLowerCase();
-      const pacNome = String(item.pacientes?.nome || '').toLowerCase();
+      const pacNome = resolverNomePacienteTransacao(item, pacientes).toLowerCase();
       if (!desc.includes(termo) && !cat.includes(termo) && !pacNome.includes(termo)) {
         return false;
       }
     }
     return true;
   });
+}
+
+const MESES_PT_LABELS = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+/**
+ * Desloca uma string `YYYY-MM` em `deltaMeses` inteiros (ex.: `-1`, `+1`),
+ * tratando corretamente viradas de ano. Se inválida, recorre ao mês local atual.
+ *
+ * @param {string} mesISO
+ * @param {number} [deltaMeses=0]
+ * @returns {string}
+ */
+export function deslocarMesISO(mesISO, deltaMeses = 0) {
+  const baseMatch = typeof mesISO === 'string' ? /^(\d{4})-(\d{2})$/.exec(mesISO.trim()) : null;
+  let ano;
+  let mes;
+
+  if (baseMatch) {
+    ano = Number(baseMatch[1]);
+    mes = Number(baseMatch[2]);
+    if (mes < 1 || mes > 12) {
+      const hojeISO = getLocalDateISO();
+      const [hAno, hMes] = hojeISO.split('-');
+      ano = Number(hAno);
+      mes = Number(hMes);
+    }
+  } else {
+    const hojeISO = getLocalDateISO();
+    const [hAno, hMes] = hojeISO.split('-');
+    ano = Number(hAno);
+    mes = Number(hMes);
+  }
+
+  const delta = Number.isFinite(Number(deltaMeses)) ? Math.trunc(Number(deltaMeses)) : 0;
+  const alvo = new Date(ano, mes - 1 + delta, 1);
+  return `${String(alvo.getFullYear()).padStart(4, '0')}-${String(alvo.getMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * Formata uma competência `'YYYY-MM'` como `'Mês / YYYY'` em português,
+ * ou retorna `'Todos os períodos'` quando `mesISO === 'todos'` ou vazio.
+ *
+ * @param {string} mesISO
+ * @returns {string}
+ */
+export function formatarMesAnoLabel(mesISO) {
+  if (!mesISO || mesISO === 'todos') return 'Todos os períodos';
+  const match = typeof mesISO === 'string' ? /^(\d{4})-(\d{2})$/.exec(mesISO.trim()) : null;
+  if (!match) return 'Todos os períodos';
+
+  const ano = match[1];
+  const mesIdx = Number(match[2]) - 1;
+  if (mesIdx < 0 || mesIdx > 11) return 'Todos os períodos';
+
+  return `${MESES_PT_LABELS[mesIdx]} / ${ano}`;
+}
+
+function sanitizarCelulaCsvTexto(valor) {
+  let texto = String(valor ?? '');
+  if (/^[=+\-@\t\r]/.test(texto)) {
+    texto = `'${texto}`;
+  }
+  if (/[;"\r\n]/.test(texto)) {
+    return `"${texto.replace(/"/g, '""')}"`;
+  }
+  return texto;
+}
+
+/**
+ * Gera conteúdo CSV com BOM UTF-8 e separador `;` para exportação financeira em Excel PT-BR.
+ *
+ * @param {Array<object>} transacoes
+ * @param {Array<object>} [pacientes=[]]
+ * @returns {string}
+ */
+export function gerarCsvFinanceiro(transacoes, pacientes = []) {
+  const linhas = ['Data;Descrição;Paciente;Categoria;Tipo;Valor'];
+  const lista = Array.isArray(transacoes) ? transacoes : [];
+
+  for (const item of lista) {
+    if (!item || typeof item !== 'object') continue;
+    const dataBR = formatDateBR(item.data) || String(item.data || '');
+    const descricao = sanitizarCelulaCsvTexto(item.descricao || '');
+    const pacienteNome = sanitizarCelulaCsvTexto(resolverNomePacienteTransacao(item, pacientes));
+    const categoria = sanitizarCelulaCsvTexto(item.categoria || '');
+    const tipoLabel = item.tipo === 'saida' ? 'Saída' : 'Entrada';
+
+    const valorNum = normalizarValorFinanceiro(item.valor);
+    const valorValido = Number.isFinite(valorNum) ? roundCents(valorNum) : 0;
+    const valorSinalizado = item.tipo === 'saida' ? -Math.abs(valorValido) : valorValido;
+    const valorFormatado = valorSinalizado.toFixed(2).replace('.', ',');
+
+    linhas.push([dataBR, descricao, pacienteNome, categoria, tipoLabel, valorFormatado].join(';'));
+  }
+
+  return `\uFEFF${linhas.join('\r\n')}`;
 }
 
 /**

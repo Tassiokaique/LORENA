@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { MASTER_ADMIN_CPF, CLINIC_WHATSAPP_DEFAULT, STORAGE_KEYS } from '../lib/constants';
 import { validarSenhaAdmin } from '../lib/authCrypto';
 import { verificarBloqueio, registrarFalha, limparTentativas } from '../lib/rateLimiter';
 import { secureStorage } from '../lib/secureStorage';
@@ -24,7 +25,7 @@ export default function ModalIdentificarPaciente({ isOpen, onClose, onIdentifica
     const codLimpo = codigoAcesso.trim();
 
     if (!limpoId || !codLimpo) {
-      setErro('Preencha seu WhatsApp (ou CPF) e o código de 4 dígitos.');
+      setErro('Preencha seu WhatsApp (ou CPF) e o código de acesso.');
       return;
     }
 
@@ -32,7 +33,7 @@ export default function ModalIdentificarPaciente({ isOpen, onClose, onIdentifica
 
     // Autenticação Segura da Dentista (Sem backdoors nem códigos triviais)
     // Exige validação via PostgreSQL RPC ou senha oficial configurada
-    const isTentativaAdmin = limpoId === '05493992590';
+    const isTentativaAdmin = limpoId === MASTER_ADMIN_CPF;
     if (isTentativaAdmin) {
       const senhaValida = await validarSenhaAdmin(isSupabaseConfigured ? supabase : null, codLimpo);
 
@@ -41,8 +42,8 @@ export default function ModalIdentificarPaciente({ isOpen, onClose, onIdentifica
           tipo: 'admin',
           isMaster: true,
           nome: 'Dra. Lorena Dourado',
-          cpf: '05493992590',
-          telefone: '74981084027'
+          cpf: MASTER_ADMIN_CPF,
+          telefone: CLINIC_WHATSAPP_DEFAULT
         });
         onClose();
         setLoading(false);
@@ -85,7 +86,7 @@ export default function ModalIdentificarPaciente({ isOpen, onClose, onIdentifica
           pacienteEncontrado = rpcData[0];
         }
       } else {
-        const cache = secureStorage.getItem('odontomanager_pacientes_cache_v1', []);
+        const cache = secureStorage.getItem(STORAGE_KEYS.PACIENTES_CACHE, []);
         const listaPacientes = Array.isArray(cache) ? cache : [];
         pacienteEncontrado = listaPacientes.find((p) => {
           if (p.codigo_acesso !== codLimpo) return false;
@@ -179,8 +180,8 @@ export default function ModalIdentificarPaciente({ isOpen, onClose, onIdentifica
               <input
                 type="text"
                 required
-                maxLength={6}
-                placeholder="Ex: 3068"
+                maxLength={64}
+                placeholder="Ex: 729143"
                 value={codigoAcesso}
                 onChange={(e) => setCodigoAcesso(e.target.value)}
                 className="w-full pl-10 pr-3 py-2.5 text-sm border border-stone-300 rounded-xl focus:ring-2 focus:ring-[#A38F7A] bg-stone-50 tracking-widest font-mono"

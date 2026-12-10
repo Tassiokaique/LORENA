@@ -1,11 +1,13 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { MASTER_ADMIN_CPF, CLINIC_WHATSAPP_DEFAULT, STORAGE_KEYS } from '../lib/constants';
 import { validarSenhaAdmin } from '../lib/authCrypto';
 import { verificarBloqueio, registrarFalha, limparTentativas } from '../lib/rateLimiter';
 import { secureStorage } from '../lib/secureStorage';
-import Apresentacao from '../pages/Apresentacao';
 import ModalEsqueciPin from './ModalEsqueciPin';
 import { ArrowRight, Heart, Phone, KeyRound, User, FileText, X, AlertCircle, CheckCircle2, Sparkles, ChevronLeft } from 'lucide-react';
+
+const Apresentacao = lazy(() => import('../pages/Apresentacao'));
 
 /**
  * Tela de Apresentação & Autenticação do Paciente da Dra. Lorena Dourado
@@ -113,7 +115,7 @@ export default function SplashIntro({ onLoginSuccess }) {
     // Validação estrita via PostgreSQL RPC ou senha cadastrada
     // SEM QUALQUER BYPASS OU CÓDIGO PADRÃO TRIVIAL (0000, 1234, 2026)
     // ========================================================
-    const isTentativaAdmin = idLimpo === '05493992590';
+    const isTentativaAdmin = idLimpo === MASTER_ADMIN_CPF;
     if (isTentativaAdmin) {
       const senhaValida = await validarSenhaAdmin(isSupabaseConfigured ? supabase : null, codLimpo);
 
@@ -123,8 +125,8 @@ export default function SplashIntro({ onLoginSuccess }) {
           tipo: 'admin',
           isMaster: true,
           nome: 'Dra. Lorena Dourado',
-          cpf: '05493992590',
-          telefone: '74981084027'
+          cpf: MASTER_ADMIN_CPF,
+          telefone: CLINIC_WHATSAPP_DEFAULT
         });
         setLoading(false);
         return;
@@ -166,7 +168,7 @@ export default function SplashIntro({ onLoginSuccess }) {
           pacienteEncontrado = rpcData[0];
         }
       } else {
-        const cache = secureStorage.getItem('odontomanager_pacientes_cache_v1', []);
+        const cache = secureStorage.getItem(STORAGE_KEYS.PACIENTES_CACHE, []);
         const listaPacientes = Array.isArray(cache) ? cache : [];
         pacienteEncontrado = listaPacientes.find((p) => {
           if (p.codigo_acesso !== codLimpo) return false;
@@ -218,7 +220,7 @@ export default function SplashIntro({ onLoginSuccess }) {
       return;
     }
 
-    const codLimpo = codigoCadastro.trim();
+    const codLimpo = codigoCadastro.replace(/\D/g, '');
     if (codLimpo.length < 4 || codLimpo.length > 6) {
       setErro('Crie um código de acesso de 4 a 6 dígitos numéricos (ex: 729143).');
       return;
@@ -259,9 +261,9 @@ export default function SplashIntro({ onLoginSuccess }) {
 
       // Atualiza cache local seguro de pacientes
       try {
-        const lista = secureStorage.getItem('odontomanager_pacientes_cache_v1', []);
+        const lista = secureStorage.getItem(STORAGE_KEYS.PACIENTES_CACHE, []);
         const atualizados = Array.isArray(lista) ? [...lista, pacienteCriado] : [pacienteCriado];
-        secureStorage.setItem('odontomanager_pacientes_cache_v1', atualizados);
+        secureStorage.setItem(STORAGE_KEYS.PACIENTES_CACHE, atualizados);
       } catch (e) {
         console.warn('Erro ao atualizar cache local seguro:', e);
       }
@@ -530,13 +532,14 @@ export default function SplashIntro({ onLoginSuccess }) {
 
                   <div>
                     <label className="block text-xs font-bold text-stone-700 mb-1">
-                      Crie um Código de 4 Dígitos *
+                      Crie um Código de Acesso (4 a 6 dígitos) *
                     </label>
                     <div className="relative">
                       <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
                       <input
                         type="text"
-                        maxLength={4}
+                        inputMode="numeric"
+                        maxLength={6}
                         required
                         placeholder="Ex: 729143"
                         value={codigoCadastro}
@@ -637,13 +640,15 @@ export default function SplashIntro({ onLoginSuccess }) {
 
           {/* Conteúdo Institucional de Apresentação da Dra. Lorena */}
           <div className="p-4 sm:p-8 max-w-4xl mx-auto pb-20 w-full">
-            <Apresentacao
-              whatsappClinica="74981084027"
-              onAgendarClick={() => {
-                setMostrarSobreMim(false);
-                abrirModalAuth('login');
-              }}
-            />
+            <Suspense fallback={<div className="py-16 text-center text-xs font-semibold text-[#8C5C4A]">Carregando apresentação...</div>}>
+              <Apresentacao
+                whatsappClinica={CLINIC_WHATSAPP_DEFAULT}
+                onAgendarClick={() => {
+                  setMostrarSobreMim(false);
+                  abrirModalAuth('login');
+                }}
+              />
+            </Suspense>
           </div>
         </div>
       )}

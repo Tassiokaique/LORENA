@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import Apresentacao from './Apresentacao';
 import Logo3D from '../components/Logo3D';
+
+const Apresentacao = lazy(() => import('./Apresentacao'));
 import CardMenu3D from '../components/CardMenu3D';
 import {
   Calendar,
@@ -30,9 +31,19 @@ import {
 } from 'lucide-react';
 import FormularioAnamnese from '../components/FormularioAnamnese';
 import ModalRevisaoAnamnese from '../components/ModalRevisaoAnamnese';
+import MediaLightbox from '../components/shared/MediaLightbox.jsx';
 import { getAnamnesePaciente } from '../lib/anamneseService';
 import { resolverMidiasSeguras } from '../lib/storageService';
-import { CONTEUDOS_CATEGORIAS_INTERNAS } from '../lib/constants';
+import { getLocalDateISO, buildWhatsAppUrl } from '../lib/formatters';
+import { enqueuePendingMutation } from '../lib/resilience';
+import { CONTEUDOS_CATEGORIAS_INTERNAS, CLINIC_WHATSAPP_DEFAULT, STORAGE_KEYS } from '../lib/constants';
+import { secureStorage } from '../lib/secureStorage';
+import {
+  notifySuccess,
+  notifyWarning,
+  notifyInfo,
+  notifyError,
+} from '../lib/feedback';
 
 export default function PortalPaciente({
   paciente,
@@ -50,10 +61,10 @@ export default function PortalPaciente({
   // Solicitação de agendamento
   const [modalSolicitarAberto, setModalSolicitarAberto] = useState(false);
   const [dataSugerida, setDataSugerida] = useState(
-    new Date(Date.now() + 86400000).toISOString().split('T')[0]
+    () => getLocalDateISO(new Date(Date.now() + 86400000))
   );
   const [horarioSugerido, setHorarioSugerido] = useState('09:00');
-  const [motivo, setMotivo] = useState('Avaliação / Retorno');
+  const [motivo, setMotivo] = useState('Avaliação / Primeira Consulta');
   const [obsSolicitacao, setObsSolicitacao] = useState('');
   const [enviandoSolicitacao, setEnviandoSolicitacao] = useState(false);
 
@@ -314,16 +325,16 @@ export default function PortalPaciente({
         }
       } else {
         // Fallback offline de conteúdos educativos
-        const rawCont = localStorage.getItem('odontomanager_conteudos_cache_v1');
-        if (rawCont) {
-          try {
-            const parsed = JSON.parse(rawCont);
-            const filtrados = (parsed || []).filter(
-              (c) => c.categoria !== 'Anamnese_Paciente' && c.categoria !== 'Config_Anamnese' && c.publicado === true
-            );
-            setConteudos(filtrados);
-          } catch (e) {}
-        }
+        try {
+          const parsed = secureStorage.getItem(STORAGE_KEYS.CONTEUDOS_CACHE, []);
+          const filtrados = (Array.isArray(parsed) ? parsed : []).filter(
+            (c) =>
+              !CONTEUDOS_CATEGORIAS_INTERNAS.includes(c.categoria) &&
+              c.categoria !== 'Solicitacao_PIN' &&
+              c.publicado === true
+          );
+          setConteudos(filtrados);
+        } catch (e) {}
 
         if (paciente?.id) {
           const anamneseData = await getAnamnesePaciente(paciente.id);
@@ -357,7 +368,7 @@ export default function PortalPaciente({
     if (!dataSugerida || !horarioSugerido || !motivo.trim()) return;
 
     if (!paciente?.id) {
-      alert('Para agendar diretamente, por favor identifique-se ou fale pelo WhatsApp.');
+      notifyWarning('Para agendar diretamente, por favor identifique-se ou fale pelo WhatsApp.');
       if (onIdentificarClick) onIdentificarClick();
       return;
     }
@@ -376,32 +387,55 @@ export default function PortalPaciente({
     };
 
     try {
-      if (isSupabaseConfigured && navigator.onLine) {
-        const { data, error } = await supabase.from('consultas').insert([nova]).select();
-        if (error) throw error;
-        if (data && data[0]) {
-          setConsultas([data[0], ...consultas]);
+      let salvoRemoto = false;
+      if (isSupabaseConfigured && navigator.onLine && !String(paciente.id).startsWith('offline-')) {
+        try {
+          const { data, error } = await supabase.from('consultas').insert([nova]).select();
+          if (error) throw error;
+          if (data && data[0]) {
+            setConsultas([data[0], ...consultas]);
+            salvoRemoto = true;
+          }
+        } catch (remoteErr) {
+          console.warn('Falha ao enviar solicitação online, salvando na fila offline:', remoteErr);
         }
       }
 
-      alert('Solicitação enviada com sucesso! A Dra. Lorena receberá na agenda e confirmará seu horário.');
+      if (salvoRemoto) {
+        notifySuccess('Solicitação enviada com sucesso! A Dra. Lorena receberá na agenda e confirmará seu horário.');
+      } else {
+        const localId = `offline-${Date.now()}`;
+        const consultaLocal = {
+          ...nova,
+          id: localId,
+          created_at: new Date().toISOString(),
+          isOffline: true,
+        };
+        setConsultas([consultaLocal, ...consultas]);
+        enqueuePendingMutation({
+          tabela: 'consultas',
+          operacao: 'insert',
+          payload: nova,
+          localId,
+        });
+        notifyInfo('Sem conexão no momento: solicitação salva localmente e será sincronizada assim que a internet voltar.');
+      }
+
       fecharModalSolicitar();
       setObsSolicitacao('');
       navegarParaAba('consultas');
     } catch (err) {
-      alert('Não foi possível enviar a solicitação: ' + err.message);
+      notifyError('Não foi possível enviar a solicitação: ' + err.message);
     } finally {
       setEnviandoSolicitacao(false);
     }
   }
 
   function linkWhatsAppClinica() {
-    const tel = whatsappClinica || '74981084027';
-    const limpo = tel.replace(/\D/g, '');
-    const num = limpo.length <= 11 ? `55${limpo}` : limpo;
+    const tel = whatsappClinica || CLINIC_WHATSAPP_DEFAULT;
     const nome = paciente?.nome || 'Paciente';
-    const texto = encodeURIComponent(`Olá Dra. Lorena! Sou ${nome} e estou entrando em contato pelo aplicativo.`);
-    return `https://wa.me/${num}?text=${texto}`;
+    const texto = `Olá Dra. Lorena! Sou ${nome} e estou entrando em contato pelo aplicativo.`;
+    return buildWhatsAppUrl(tel, texto);
   }
 
   const primeiroNome = paciente?.nome?.split(' ')[0] || 'Paciente';
@@ -501,7 +535,7 @@ export default function PortalPaciente({
                     <p className="text-[11px] sm:text-xs text-stone-500">Selecione uma opção para acessar:</p>
                   </div>
                   <span className="text-[10px] font-bold text-[#A38F7A] uppercase tracking-wider bg-[#FAF5F0] px-2.5 py-1 rounded-full border border-[#EADBCE]">
-                    6 Serviços
+                    7 Serviços
                   </span>
                 </div>
 
@@ -633,13 +667,15 @@ export default function PortalPaciente({
                   <ChevronLeft className="h-4 w-4 text-[#8C5C4A]" />
                   Voltar ao Menu Principal
                 </button>
-                <Apresentacao
-                  onAgendarClick={() => {
-                    iniciarFluxoAgendamento();
-                  }}
-                  whatsappClinica={whatsappClinica}
-                  onAcessarPainelClinico={onAcessarPainelClinico}
-                />
+                <Suspense fallback={<div className="py-16 text-center text-xs font-semibold text-[#8C5C4A]">Carregando apresentação...</div>}>
+                  <Apresentacao
+                    onAgendarClick={() => {
+                      iniciarFluxoAgendamento();
+                    }}
+                    whatsappClinica={whatsappClinica}
+                    onAcessarPainelClinico={onAcessarPainelClinico}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -801,8 +837,10 @@ export default function PortalPaciente({
                         <div className="aspect-4/3 rounded-2xl overflow-hidden bg-stone-100 border border-stone-200">
                           <img src={fotoAntes.url} alt="Antes" className="w-full h-full object-cover" />
                         </div>
-                        {fotoAntes.descricao && (
-                          <p className="text-xs text-stone-500 italic">{fotoAntes.descricao}</p>
+                        {(fotoAntes.observacao || fotoAntes.titulo || fotoAntes.descricao) && (
+                          <p className="text-xs text-stone-500 italic">
+                            {fotoAntes.observacao || fotoAntes.titulo || fotoAntes.descricao}
+                          </p>
                         )}
                       </div>
 
@@ -814,8 +852,10 @@ export default function PortalPaciente({
                         <div className="aspect-4/3 rounded-2xl overflow-hidden bg-stone-100 border border-stone-200">
                           <img src={fotoDepois.url} alt="Depois" className="w-full h-full object-cover" />
                         </div>
-                        {fotoDepois.descricao && (
-                          <p className="text-xs text-stone-500 italic">{fotoDepois.descricao}</p>
+                        {(fotoDepois.observacao || fotoDepois.titulo || fotoDepois.descricao) && (
+                          <p className="text-xs text-stone-500 italic">
+                            {fotoDepois.observacao || fotoDepois.titulo || fotoDepois.descricao}
+                          </p>
                         )}
                       </div>
                     </div>
@@ -1124,31 +1164,7 @@ export default function PortalPaciente({
       />
 
       {/* LIGHTBOX DE FOTO / VÍDEO */}
-      {midiaSelecionada && (
-        <div
-          onClick={fecharMidia}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-backdrop-smooth"
-        >
-          <div onClick={(e) => e.stopPropagation()} className="relative max-w-3xl w-full max-h-[90vh] flex flex-col items-center animate-lightbox-zoom">
-            <button
-              onClick={fecharMidia}
-              className="absolute -top-10 right-0 p-1.5 text-white/80 hover:text-white"
-            >
-              <X className="h-6 w-6" />
-            </button>
-            <img
-              src={midiaSelecionada.url}
-              alt={midiaSelecionada.categoria}
-              className="max-w-full max-h-[80vh] rounded-2xl object-contain shadow-2xl"
-            />
-            {midiaSelecionada.descricao && (
-              <p className="mt-3 text-xs text-white/90 text-center bg-black/50 px-4 py-2 rounded-xl backdrop-blur-xs">
-                {midiaSelecionada.descricao}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      <MediaLightbox media={midiaSelecionada} onClose={fecharMidia} />
     </div>
   );
 }

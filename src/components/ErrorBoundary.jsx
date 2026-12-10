@@ -34,7 +34,7 @@ export class ErrorBoundary extends React.Component {
             </p>
             <button
               onClick={this.handleReset}
-              className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-xl transition-colors shadow-sm"
+              className="inline-flex items-center justify-center gap-2 w-full py-2.5 px-4 bg-[#5A3E2D] hover:bg-[#473022] text-white font-medium rounded-xl transition-colors shadow-sm"
             >
               <RotateCcw className="w-4 h-4" />
               Recarregar aplicação

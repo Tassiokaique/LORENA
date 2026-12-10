@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Logo3D from '../components/Logo3D';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { CLINIC_WHATSAPP_DEFAULT, STORAGE_KEYS } from '../lib/constants';
 import { secureStorage } from '../lib/secureStorage';
+import { notifyWarning, notifyError, confirmAction } from '../lib/feedback';
 import { uploadArquivoSeguro } from '../lib/mediaUploadService';
 import { obterUrlSegura, extrairCaminhoStorage } from '../lib/storageService';
 import { 
@@ -43,7 +45,7 @@ const PERFIL_PADRAO = {
   foto_url: '/dra-lorena.jpg',
   bio: 'Dedicada a transformar sorrisos com precisão técnica, sensibilidade estética e um atendimento verdadeiramente acolhedor. Meu compromisso é aliar a saúde integral da sua boca ao bem-estar e à confiança de sorrir sem receios.',
   citacao: 'Acredito em uma odontologia que cuida antes de precisar remediar. Cada paciente é único, e cada sorriso merece um plano de tratamento feito sob medida com dedicação e carinho.',
-  whatsapp: '74981084027',
+  whatsapp: CLINIC_WHATSAPP_DEFAULT,
   cro: 'Habilitação legal ativa perante o Conselho Regional de Odontologia, seguindo todas as normas de biossegurança.'
 };
 
@@ -90,7 +92,7 @@ export default function Apresentacao({
   // Estado do Perfil Oficial
   const [perfil, setPerfil] = useState(() => {
     try {
-      const saved = secureStorage.getItem('odontomanager_perfil_dra_lorena_v1');
+      const saved = secureStorage.getItem(STORAGE_KEYS.PERFIL_DRA_LORENA);
       if (saved) return saved;
     } catch (e) {}
     return { ...PERFIL_PADRAO, whatsapp: whatsappClinica || PERFIL_PADRAO.whatsapp };
@@ -145,9 +147,8 @@ export default function Apresentacao({
       // 1. Itens demo que NÃO foram deletados pelo usuário
       let demoDisponiveis = TRABALHOS_INICIAIS;
       try {
-        const rawDel = localStorage.getItem('odontomanager_portfolio_deletados');
-        if (rawDel) {
-          const deletados = JSON.parse(rawDel);
+        const deletados = secureStorage.getItem(STORAGE_KEYS.PORTFOLIO_DELETADOS, []);
+        if (Array.isArray(deletados) && deletados.length > 0) {
           demoDisponiveis = TRABALHOS_INICIAIS.filter((t) => !deletados.includes(t.id));
         }
       } catch (e) {}
@@ -220,7 +221,7 @@ export default function Apresentacao({
                 parsed.foto_url = (await obterUrlSegura(parsed.foto_url)) || parsed.foto_url;
               }
               setPerfil(parsed);
-              secureStorage.setItem('odontomanager_perfil_dra_lorena_v1', parsed);
+              secureStorage.setItem(STORAGE_KEYS.PERFIL_DRA_LORENA, parsed);
             } catch (e) {}
           }
         } else {
@@ -249,7 +250,7 @@ export default function Apresentacao({
       });
 
       if (res.erro) {
-        alert(res.erro);
+        notifyError(res.erro);
         return;
       }
 
@@ -284,7 +285,7 @@ export default function Apresentacao({
     };
 
     setPerfil(novo);
-    secureStorage.setItem('odontomanager_perfil_dra_lorena_v1', novo);
+    secureStorage.setItem(STORAGE_KEYS.PERFIL_DRA_LORENA, novo);
 
     if (isSupabaseConfigured && navigator.onLine) {
       try {
@@ -363,11 +364,11 @@ export default function Apresentacao({
   async function handleSalvarTrabalho(e) {
     e.preventDefault();
     if (!novoTitulo.trim()) {
-      alert('Por favor, informe o título do trabalho.');
+      notifyWarning('Por favor, informe o título do trabalho.');
       return;
     }
     if (!novaMidiaUrl.trim()) {
-      alert('Por favor, anexe uma foto ou vídeo para o trabalho.');
+      notifyWarning('Por favor, anexe uma foto ou vídeo para o trabalho.');
       return;
     }
 
@@ -427,7 +428,7 @@ export default function Apresentacao({
       setModalPortfolioAberto(false);
     } catch (err) {
       console.error('Erro ao salvar trabalho no portfólio:', err);
-      alert('Erro ao salvar trabalho: ' + err.message);
+      notifyError('Erro ao salvar trabalho: ' + err.message);
     } finally {
       setSalvandoTrabalho(false);
     }
@@ -437,9 +438,12 @@ export default function Apresentacao({
   // APAGAR ITEM DO PORTFÓLIO
   // ==========================================
   async function handleApagarItemPortfolio(item) {
-    const confirmou = window.confirm(
-      `Deseja realmente apagar o trabalho "${item.titulo}" do seu portfólio? Esta ação não pode ser desfeita.`
-    );
+    const confirmou = await confirmAction({
+      title: 'Apagar trabalho do portfólio?',
+      message: `Deseja realmente apagar o trabalho "${item.titulo}" do seu portfólio? Esta ação não pode ser desfeita.`,
+      confirmLabel: 'Apagar',
+      variant: 'danger',
+    });
     if (!confirmou) return;
 
     try {
@@ -452,11 +456,11 @@ export default function Apresentacao({
       // Se for item de demonstração inicial, registra nos excluídos para nunca mais reaparecer
       if (String(item.id).startsWith('demo-')) {
         try {
-          const raw = localStorage.getItem('odontomanager_portfolio_deletados');
-          const deletados = raw ? JSON.parse(raw) : [];
+          const atual = secureStorage.getItem(STORAGE_KEYS.PORTFOLIO_DELETADOS, []);
+          const deletados = Array.isArray(atual) ? [...atual] : [];
           if (!deletados.includes(item.id)) {
             deletados.push(item.id);
-            localStorage.setItem('odontomanager_portfolio_deletados', JSON.stringify(deletados));
+            secureStorage.setItem(STORAGE_KEYS.PORTFOLIO_DELETADOS, deletados);
           }
         } catch (e) {}
       }
@@ -465,12 +469,23 @@ export default function Apresentacao({
       mostrarToast(`"${item.titulo}" foi removido do portfólio.`);
     } catch (err) {
       console.error('Erro ao excluir trabalho:', err);
-      alert('Erro ao excluir item: ' + err.message);
+      notifyError('Erro ao excluir item: ' + err.message);
     }
   }
 
+  function abrirModalEditarPerfil() {
+    setEditPerfilNome(perfil.nome);
+    setEditPerfilTitulo(perfil.titulo);
+    setEditPerfilSubtitulo(perfil.subtitulo);
+    setEditPerfilBio(perfil.bio);
+    setEditPerfilCitacao(perfil.citacao);
+    setEditPerfilFotoUrl(perfil.foto_url);
+    setEditPerfilWhatsapp(perfil.whatsapp);
+    setModalEditarPerfilAberto(true);
+  }
+
   function getWhatsAppLink() {
-    const tel = perfil.whatsapp || whatsappClinica || '74981084027';
+    const tel = perfil.whatsapp || whatsappClinica || CLINIC_WHATSAPP_DEFAULT;
     const limpo = tel.replace(/\D/g, '');
     const num = limpo.length <= 11 ? `55${limpo}` : limpo;
     const texto = encodeURIComponent('Olá Dra. Lorena! Vi sua apresentação no aplicativo e gostaria de agendar uma consulta.');
@@ -521,16 +536,7 @@ export default function Apresentacao({
 
           <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
             <button
-              onClick={() => {
-                setEditPerfilNome(perfil.nome);
-                setEditPerfilTitulo(perfil.titulo);
-                setEditPerfilSubtitulo(perfil.subtitulo);
-                setEditPerfilBio(perfil.bio);
-                setEditPerfilCitacao(perfil.citacao);
-                setEditPerfilFotoUrl(perfil.foto_url);
-                setEditPerfilWhatsapp(perfil.whatsapp);
-                setModalEditarPerfilAberto(true);
-              }}
+              onClick={abrirModalEditarPerfil}
               className="flex-1 md:flex-none px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-[#E2C17C]/30 text-[#FAF5F0] text-xs font-bold transition-all flex items-center justify-center gap-2"
             >
               <Edit3 className="h-4 w-4 text-[#E2C17C]" />
@@ -554,7 +560,7 @@ export default function Apresentacao({
       <div className="bg-white rounded-3xl border border-[#EADBCE] shadow-sm overflow-hidden p-6 sm:p-10 relative">
         {isAdmin && (
           <button
-            onClick={() => setModalEditarPerfilAberto(true)}
+            onClick={abrirModalEditarPerfil}
             title="Editar informações do perfil"
             className="absolute top-4 right-4 z-20 px-3 py-1.5 rounded-xl bg-[#FAF5F0] hover:bg-[#F3ECE2] border border-[#EADBCE] text-[#5A3E2D] text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
           >
