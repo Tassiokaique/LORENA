@@ -16,6 +16,7 @@ import ModalConfigClinica from './components/app/ModalConfigClinica.jsx';
 import { useAppSession } from './hooks/useAppSession.js';
 import { useAdminNavigation } from './hooks/useAdminNavigation.js';
 import { carregarWhatsappClinica } from './lib/clinicaConfigService.js';
+import { isAutoUpdaterSupported, verificarAtualizacaoDesktop } from './lib/updaterService.js';
 
 const Financeiro = lazy(() => import('./pages/Financeiro'));
 const Pacientes = lazy(() => import('./pages/Pacientes'));
@@ -54,6 +55,14 @@ export default function App() {
   const [modalSenhaDentistaAberto, setModalSenhaDentistaAberto] = useState(false);
   const [modalConfigAberto, setModalConfigAberto] = useState(false);
   const [whatsappClinica, setWhatsappClinica] = useState('');
+
+  useEffect(() => {
+    if (!isDesktop || !isAutoUpdaterSupported()) return;
+    const timer = setTimeout(() => {
+      verificarAtualizacaoDesktop({ silent: true });
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isDesktop]);
 
   useEffect(() => {
     let cancelled = false;

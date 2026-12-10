@@ -13,7 +13,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout do repositório
@@ -41,13 +41,21 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Compilar instalador Windows Tauri (.exe e .msi)
+      - name: Compilar instalador Windows e publicar Release (auto-updater)
+        uses: tauri-apps/tauri-action@v0
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || vars.VITE_SUPABASE_ANON_KEY }}
-        run: npm run tauri:build
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        with:
+          tagName: v__VERSION__
+          releaseName: 'Dra. Lorena Dourado v__VERSION__'
+          releaseBody: 'Atualização automática do aplicativo Dra. Lorena Dourado.'
+          releaseDraft: false
+          prerelease: false
 
-      - name: Publicar instaladores para download
+      - name: Publicar instaladores como artifact
         uses: actions/upload-artifact@v4
         with:
           name: DraLorenaDourado-Windows-Installer

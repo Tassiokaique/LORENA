@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Lock, KeyRound, AlertCircle } from 'lucide-react';
+import { Save, Lock, KeyRound, AlertCircle, RefreshCw } from 'lucide-react';
 import ModalShell from '../shared/ModalShell.jsx';
 import PasswordInput from '../shared/PasswordInput.jsx';
 import { STORAGE_KEYS } from '../../lib/constants.js';
@@ -8,6 +8,10 @@ import {
   salvarConfigClinica,
   shouldTriggerAdminPasswordUpdate,
 } from '../../lib/clinicaConfigService.js';
+import {
+  isAutoUpdaterSupported,
+  verificarAtualizacaoDesktop,
+} from '../../lib/updaterService.js';
 
 /**
  * Modal de configurações da clínica (WhatsApp oficial e alteração segura da senha administrativa).
@@ -24,7 +28,9 @@ export default function ModalConfigClinica({
   const [senhaAtual, setSenhaAtual] = useState('');
   const [exigirSenhaAtual, setExigirSenhaAtual] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [verificandoUpdate, setVerificandoUpdate] = useState(false);
   const [erro, setErro] = useState('');
+  const updaterDisponivel = isAutoUpdaterSupported();
 
   useEffect(() => {
     if (!isOpen) return;
@@ -83,10 +89,19 @@ export default function ModalConfigClinica({
   }
 
   const handleClose = () => {
-    if (!salvando) {
+    if (!salvando && !verificandoUpdate) {
       onClose?.();
     }
   };
+
+  async function handleVerificarAtualizacao() {
+    setVerificandoUpdate(true);
+    try {
+      await verificarAtualizacaoDesktop({ silent: false });
+    } finally {
+      setVerificandoUpdate(false);
+    }
+  }
 
   return (
     <ModalShell
@@ -165,6 +180,29 @@ export default function ModalConfigClinica({
               disabled={salvando}
               leftIcon={<KeyRound className="h-4 w-4" aria-hidden="true" />}
             />
+          </div>
+        )}
+
+        {updaterDisponivel && (
+          <div className="p-3 rounded-xl bg-[#FAF5F0] border border-[#EADBCE] flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-[#5A3E2D]">Atualizações do Aplicativo</p>
+              <p className="text-[11px] text-stone-500">
+                Verifica e instala novas versões diretamente pelo programa.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleVerificarAtualizacao}
+              disabled={verificandoUpdate || salvando}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-white border border-[#D8C4B2] text-[#5A3E2D] hover:bg-[#F3E8DE] transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${verificandoUpdate ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{verificandoUpdate ? 'Buscando...' : 'Verificar'}</span>
+            </button>
           </div>
         )}
 
