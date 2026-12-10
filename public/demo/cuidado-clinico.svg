@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF8F5"/>
+      <stop offset="100%" stop-color="#F2E7DC"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <rect x="230" y="105" width="340" height="220" rx="28" fill="#FFFFFF" stroke="#E2C17C" stroke-width="3"/>
+  <path d="M400 155c-24 0-44 18-44 42 0 36 44 72 44 72s44-36 44-72c0-24-20-42-44-42z" fill="#FAF5F0" stroke="#8C5C4A" stroke-width="4"/>
+  <path d="M385 198l11 11 22-24" stroke="#10B981" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="400" y="390" text-anchor="middle" font-family="Georgia, serif" font-size="26" font-weight="bold" fill="#5A3E2D">Cuidados &amp; Biossegurança</text>
+  <text x="400" y="425" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#8C5C4A">Atendimento acolhedor e precisão em cada detalhe</text>
+</svg>

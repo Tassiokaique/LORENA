@@ -1,0 +1,232 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@keyframes logoShine {
+  0% {
+    transform: translateX(-150%) rotate(25deg);
+  }
+  25% {
+    transform: translateX(150%) rotate(25deg);
+  }
+  100% {
+    transform: translateX(150%) rotate(25deg);
+  }
+}
+
+.animate-logo-shine {
+  animation: logoShine 4.5s ease-in-out infinite;
+}
+
+/* Brilho estelar pulsante */
+@keyframes starTwinkle {
+  0%, 100% {
+    opacity: 0.3;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.3);
+  }
+}
+
+.animate-twinkle {
+  animation: starTwinkle 3s ease-in-out infinite;
+}
+
+/* =========================================================================
+   ANIMAÇÃO DE ENTRADA SUAVE E HARMÔNICA DA TELA DE BOAS-VINDAS
+   ========================================================================= */
+@keyframes harmonicFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(20px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes harmonicFadePhoto {
+  0% {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes harmonicLogo3D {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.92);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes metallicShimmer {
+  0%, 20% {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  50%, 100% {
+    transform: translateX(250%) skewX(-20deg);
+  }
+}
+
+.animate-harmonic-photo {
+  animation: harmonicFadePhoto 1.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-harmonic-logo {
+  animation: harmonicLogo3D 1s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both;
+}
+
+.animate-harmonic-pill {
+  animation: harmonicFadeUp 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.5s both;
+}
+
+.animate-harmonic-btn1 {
+  animation: harmonicFadeUp 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.7s both;
+}
+
+.animate-harmonic-btn2 {
+  animation: harmonicFadeUp 0.9s cubic-bezier(0.16, 1, 0.3, 1) 0.88s both;
+}
+
+.animate-harmonic-footer {
+  animation: harmonicFadeUp 0.8s cubic-bezier(0.16, 1, 0.3, 1) 1.05s both;
+}
+
+.animate-metallic-shimmer {
+  animation: metallicShimmer 5s ease-in-out infinite;
+}
+
+/* =========================================================================
+   TRANSIÇÕES SUAVES DE TELAS, ABAS E ABERTURA DE JANELAS (MODAIS/DRAWERS)
+   ========================================================================= */
+
+/* Transição de tela/aba (Subida sutil + desvanecimento sedoso) */
+@keyframes screenEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-screen-enter {
+  animation: screenEnter 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Transição de tela cheia (como a página 'Quem Sou Eu') */
+@keyframes pageSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-page-slide {
+  animation: pageSlideUp 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Fundo escuro com desfoque suave (Backdrop) */
+@keyframes backdropFadeIn {
+  0% {
+    opacity: 0;
+    backdrop-filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    backdrop-filter: blur(8px);
+  }
+}
+
+.animate-backdrop-smooth {
+  animation: backdropFadeIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Modal Central (Abertura com escala suave e subida elástica) */
+@keyframes modalPopSmooth {
+  0% {
+    opacity: 0;
+    transform: scale(0.93) translateY(16px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-smooth {
+  animation: modalPopSmooth 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Bottom Sheet no celular (Gaveta subindo suavemente do rodapé) */
+@keyframes sheetSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 639px) {
+  .animate-sheet-mobile {
+    animation: sheetSlideUp 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@media (min-width: 640px) {
+  .animate-sheet-mobile {
+    animation: modalPopSmooth 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+/* Lightbox de foto/vídeo (Zoom suave e elegante) */
+@keyframes lightboxZoomSmooth {
+  0% {
+    opacity: 0;
+    transform: scale(0.90);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-lightbox-zoom {
+  animation: lightboxZoomSmooth 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Acordeão do Portfólio (Abertura fluida) */
+@keyframes accordionExpand {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-accordion-smooth {
+  animation: accordionExpand 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}

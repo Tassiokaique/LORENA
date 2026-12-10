@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FAF5F0"/>
+      <stop offset="100%" stop-color="#EADBCE"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E2C17C"/>
+      <stop offset="100%" stop-color="#B88E4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <circle cx="400" cy="220" r="130" fill="#FFFFFF" stroke="#E2C17C" stroke-width="3"/>
+  <path d="M350 185c18-24 82-24 100 0 18 24 12 70-4 95-10 15-22 10-28-6-5-14-31-14-36 0-6 16-18 21-28 6-16-25-22-71-4-95z" fill="#FAF8F5" stroke="#5A3E2D" stroke-width="4"/>
+  <path d="M365 200c14-12 56-12 70 0" stroke="url(#gold)" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <text x="400" y="400" text-anchor="middle" font-family="Georgia, serif" font-size="26" font-weight="bold" fill="#5A3E2D">Estratificação em Resina Biomimética</text>
+  <text x="400" y="435" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#8C5C4A">Dra. Lorena Dourado • Odontologia Estética</text>
+</svg>

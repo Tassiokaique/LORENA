@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#5A3E2D"/>
+      <stop offset="100%" stop-color="#3D281C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="45%">
+      <stop offset="0%" stop-color="#FFE7AF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#5A3E2D" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <rect width="800" height="500" fill="url(#glow)"/>
+  <circle cx="400" cy="215" r="120" fill="none" stroke="#E2C17C" stroke-width="2" stroke-dasharray="6 6"/>
+  <path d="M330 220c35 42 105 42 140 0" stroke="#FFE7AF" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <path d="M400 135l8 22 22 8-22 8-8 22-8-22-22-8 22-8z" fill="#FFE7AF"/>
+  <text x="400" y="395" text-anchor="middle" font-family="Georgia, serif" font-size="26" font-weight="bold" fill="#FAF5F0">Protocolo de Clareamento</text>
+  <text x="400" y="430" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#D8C4B2">Brilho uniforme com controle de sensibilidade</text>
+</svg>
